@@ -1,0 +1,19 @@
+import { z } from "zod";
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]),
+  PORT: z.coerce.number().default(3001),
+  HOST: z.string().default("0.0.0.0"),
+  DATABASE_URL: z.string().url(),
+  REDIS_URL: z.string(),
+  JWT_PRIVATE_KEY_PATH: z.string(),
+  JWT_PUBLIC_KEY_PATH: z.string(),
+  JWT_ACCESS_TOKEN_TTL: z.coerce.number().default(900),
+  JWT_REFRESH_TOKEN_TTL: z.coerce.number().default(604800),
+  MFA_ENCRYPTION_KEY: z.string().min(32),
+  RATE_LIMIT_LOGIN_MAX: z.coerce.number().default(10),
+  RATE_LIMIT_LOGIN_WINDOW_MS: z.coerce.number().default(900000),
+});
+
+export const config = schema.parse(process.env);
+export type Config = z.infer<typeof schema>;
