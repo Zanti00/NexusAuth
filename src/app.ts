@@ -6,6 +6,7 @@ import { config } from "./config/index.js";
 import { authRoutes } from "./routes/auth.routes.js";
 import { mfaRoutes } from "./routes/mfa.routes.js";
 import { rbacRoutes } from "./routes/rbac.routes.js";
+import { errorHandler } from "./middleware/error.middleware.js";
 
 export function buildApp() {
   const app = Fastify({
@@ -17,6 +18,9 @@ export function buildApp() {
           : undefined,
     },
   });
+
+  // Error handling
+  app.setErrorHandler(errorHandler);
 
   // Plugins
   app.register(helmet);

@@ -1,0 +1,26 @@
+import { FastifyInstance } from "fastify";
+import { authController } from "../controllers/auth.controller.js";
+import { authMiddleware } from "../middleware/auth.middleware.js";
+import { loginRateLimiter } from "../middleware/rate-limit.middleware.js";
+
+export async function authRoutes(app: FastifyInstance) {
+  // Public Identity / Token operations
+  app.post("/register", authController.register.bind(authController));
+  
+  app.post(
+    "/login",
+    { preHandler: loginRateLimiter },
+    authController.login.bind(authController)
+  );
+  
+  app.post("/refresh", authController.refresh.bind(authController));
+  app.get("/.well-known/jwks.json", authController.jwks.bind(authController));
+
+  // Protected Identity / Token operations
+  app.register(async (protectedRoutes) => {
+    protectedRoutes.addHook("onRequest", authMiddleware);
+
+    // Logout leverages Redis Access-Token blocklisting explicitly checking req.user bindings
+    protectedRoutes.post("/logout", authController.logout.bind(authController));
+  });
+}

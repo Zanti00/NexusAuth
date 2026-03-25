@@ -6,6 +6,9 @@ dist/
 build/
 coverage/
 
+# Agents
+.agents/
+
 # Env files
 .env
 n.env
