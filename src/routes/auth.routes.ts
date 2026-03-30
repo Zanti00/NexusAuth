@@ -6,6 +6,8 @@ import { loginRateLimiter } from "../middleware/rate-limit.middleware.js";
 export async function authRoutes(app: FastifyInstance) {
   // Public Identity / Token operations
   app.post("/register", authController.register.bind(authController));
+
+  app.get("/verify", authController.verify.bind(authController));
   
   app.post(
     "/login",

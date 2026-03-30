@@ -173,6 +173,30 @@ psql "$DATABASE_URL" -f src/db/migrations/003_rbac.sql
 psql "$DATABASE_URL" -f src/db/seeds/default_roles.sql
 ```
 
+#### Database helper scripts
+
+This repo includes convenience shell scripts:
+
+- `run-migrations.sh` - runs all SQL migrations in `src/db/migrations` in order.
+- `run-seeders.sh` - runs all SQL seeds in `src/db/seeds` in order.
+
+Linux/macOS/Bash:
+
+```bash
+DATABASE_URL="postgres://user:pass@localhost:5432/nexusauth" ./run-migrations.sh
+DATABASE_URL="postgres://user:pass@localhost:5432/nexusauth" ./run-seeders.sh
+```
+
+PowerShell (Windows, WSL or containers):
+
+```powershell
+$env:DATABASE_URL = "postgres://user:pass@localhost:5432/nexusauth"
+bash ./run-migrations.sh
+bash ./run-seeders.sh
+```
+
+If you run in plain Windows cmd, use WSL or Git Bash to execute these scripts.
+
 #### RSA keys
 
 ```bash
@@ -181,13 +205,31 @@ openssl genrsa -out keys/private.pem 2048
 openssl rsa -in keys/private.pem -pubout -out keys/public.pem
 ```
 
+#### Pre-start: generate strong MFA key (PowerShell)
+
+If your environment uses older PowerShell (`RandomNumberGenerator.Fill` may be unavailable), run:
+
+```powershell
+$bytes = New-Object byte[] 32
+$provider = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
+$provider.GetBytes($bytes)
+$key = [BitConverter]::ToString($bytes) -replace '-',''
+$key | Set-Clipboard
+Write-Host "Copied key: $key"
+```
+
+Then set `MFA_ENCRYPTION_KEY` in `.env` with the copied value.
+
 #### Start
+
+{
 
 ```bash
 pnpm dev
 ```
 
 Check health:
+}
 
 - `GET http://localhost:3001/health` → `{ "status": "ok" }`
 

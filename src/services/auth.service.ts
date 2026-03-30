@@ -11,6 +11,8 @@ import crypto from "node:crypto";
 
 // For Zod inputs
 import { z } from "zod";
+import { tokenUtils } from "../utils/token.js";
+import { EmailProducer } from "../queues/mail.queue.js";
 
 export const RegisterSchema = z.object({
   email: z.string().email(),
@@ -43,6 +45,7 @@ export class AuthService {
         id: crypto.randomUUID(),
         email: input.email,
         mfa_enabled: false,
+        is_verified: false,
         created_at: new Date(),
         updated_at: new Date(),
       };
@@ -57,7 +60,15 @@ export class AuthService {
       mfa_enabled: false,
     });
 
+    const token = await tokenUtils.generateVerificationToken(newUser.id, newUser.email);
+
+    await EmailProducer.addVerificationEmail(newUser.email, token);
+
     return userRepository.constructor.prototype.constructor.toSafeUser(newUser);
+  }
+
+  public async verifyUser(userId: string): Promise <void> {
+    await userRepository.updateVerificationStatus(userId, true);
   }
 
   /**
@@ -101,6 +112,7 @@ export class AuthService {
       roles,
       permissions,
       mfaPassed,
+      isVerified: user.is_verified,
     });
 
     // Refresh token provisioning -> hashing it immediately, then persisting the hash.
@@ -156,6 +168,7 @@ export class AuthService {
       roles,
       permissions,
       mfaPassed: !user.mfa_enabled,
+      isVerified: user.is_verified,
     });
 
     // 3. Provision fully new rotating refresh token

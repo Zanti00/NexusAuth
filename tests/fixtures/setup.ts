@@ -1,5 +1,11 @@
 import { vi } from "vitest";
 
+process.env.NODE_ENV = "test";
+process.env.DATABASE_URL = "postgres://test:test@localhost:5432/test";
+process.env.REDIS_URL = "redis://localhost:6379";
+process.env.JWT_PRIVATE_KEY_PATH = "dummy_path";
+process.env.JWT_PUBLIC_KEY_PATH = "dummy_path";
+process.env.MFA_ENCRYPTION_KEY = "00000000000000000000000000000000"; // 32 chars
 // Common global test preparation
 vi.mock("../../src/db/redis.js", () => {
   return {

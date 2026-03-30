@@ -1,13 +1,12 @@
-// @ts-expect-error - otplib type definitions mismatch under nodenext
-import { authenticator } from "otplib";
+import { OTP } from "otplib";
 import qrcode from "qrcode";
 import { userRepository } from "../repositories/user.repository.js";
 import { CryptoUtils } from "../utils/crypto.js";
 import { AppError } from "../utils/errors.js";
 import crypto from "node:crypto";
 
-// Configure otplib strictly mapped per constraints
-authenticator.options = { window: 1 };
+// Configure otplib for TOTP, with a 1-step time skew tolerance built into verify
+const otp = new OTP({ strategy: "totp" });
 
 /**
  * Shape of the unencrypted JSON payload stored physically in the database.
@@ -28,12 +27,16 @@ export class MfaService {
       throw AppError.conflict("MFA is already enabled");
     }
 
-    const secret = authenticator.generateSecret();
-    const otpauth = authenticator.keyuri(email, "NexusAuth", secret);
-    
+    const secret = otp.generateSecret();
+    const otpauth = otp.generateURI({
+      issuer: "NexusAuth",
+      label: email,
+      secret,
+    });
+
     // Provide 10 securely random backup codes
     const backupCodes = Array.from({ length: 10 }).map(() =>
-      crypto.randomBytes(4).toString("hex")
+      crypto.randomBytes(4).toString("hex"),
     );
 
     const metadata: MfaMetadata = { secret, backupCodes };
@@ -45,7 +48,7 @@ export class MfaService {
 
     // Return the visual mapping URI and the 1x viewable codes natively
     const qrCodeUrl = await qrcode.toDataURL(otpauth);
-    
+
     return {
       qrCodeUrl,
       backupCodes,
@@ -66,11 +69,13 @@ export class MfaService {
     const decryptedStr = CryptoUtils.decryptMfaData(user.mfa_secret);
     const metadata: MfaMetadata = JSON.parse(decryptedStr);
 
-    // Check TOTP with +/-1 window tolerance built-in via Otplib
-    let isValidTemplate = authenticator.verify({
+    // Check TOTP with +/-1 window tolerance via epochTolerance
+    const verification = await otp.verify({
       token,
       secret: metadata.secret,
+      epochTolerance: 1,
     });
+    let isValidTemplate = verification.valid;
 
     // Check Backup Rules if standard fails
     if (!isValidTemplate) {
@@ -80,7 +85,7 @@ export class MfaService {
         // Strip out the used backup directly and write back into persistence safely updating record exactly
         metadata.backupCodes.splice(backupIndex, 1);
         const newlyEncrypted = CryptoUtils.encryptMfaData(
-          JSON.stringify(metadata)
+          JSON.stringify(metadata),
         );
         // Persist true active usage explicitly mapping the used code removal cleanly
         await userRepository.updateMfa(userId, true, newlyEncrypted);

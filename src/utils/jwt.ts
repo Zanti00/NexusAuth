@@ -15,6 +15,7 @@ export interface JwtPayload {
   roles: string[];
   permissions: string[];
   mfaPassed: boolean;
+  isVerified: boolean;
   jti?: string;
 }
 

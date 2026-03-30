@@ -13,6 +13,12 @@ const schema = z.object({
   MFA_ENCRYPTION_KEY: z.string().min(32),
   RATE_LIMIT_LOGIN_MAX: z.coerce.number().default(10),
   RATE_LIMIT_LOGIN_WINDOW_MS: z.coerce.number().default(900000),
+  SMTP_HOST: z.string(),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_USER: z.string(),
+  SMTP_PASS: z.string(),
+  SMTP_FROM: z.string(),
+
 });
 
 export const config = schema.parse(process.env);
