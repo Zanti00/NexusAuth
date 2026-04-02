@@ -1,5 +1,6 @@
 import { FastifyInstance } from "fastify";
 import { authController } from "../controllers/auth.controller.js";
+import { googleAuthController } from "../controllers/google-auth.controller.js";
 import { authMiddleware } from "../middleware/auth.middleware.js";
 import { loginRateLimiter } from "../middleware/rate-limit.middleware.js";
 
@@ -20,6 +21,9 @@ export async function authRoutes(app: FastifyInstance) {
   
   app.post("/refresh", authController.refresh.bind(authController));
   app.get("/.well-known/jwks.json", authController.jwks.bind(authController));
+
+  // Google OAuth callback (Step 8 registration)
+  app.get("/google/callback", googleAuthController.googleCallbackController.bind(googleAuthController));
 
   // Protected Identity / Token operations
   app.register(async (protectedRoutes) => {

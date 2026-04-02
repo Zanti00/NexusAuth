@@ -2,13 +2,14 @@ import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
+import { registerGoogleOAuth } from "./config/google-oauth.js";
 import { config } from "./config/index.js";
 import { authRoutes } from "./routes/auth.routes.js";
 import { mfaRoutes } from "./routes/mfa.routes.js";
 import { rbacRoutes } from "./routes/rbac.routes.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 
-export function buildApp() {
+export async function buildApp() {
   const app = Fastify({
     logger: {
       level: config.NODE_ENV === "production" ? "info" : "debug",
@@ -22,10 +23,23 @@ export function buildApp() {
   // Error handling
   app.setErrorHandler(errorHandler);
 
+  // Canonical Host Enforcement (Step 1 of plan)
+  // Ensures cookies are only set/read on 127.0.0.1 to avoid session fragmentation
+  app.addHook("onRequest", async (req, reply) => {
+    const host = req.headers.host || "";
+    if (host.includes("localhost")) {
+      const newHost = host.replace("localhost", "127.0.0.1");
+      const protocol = req.protocol || "http";
+      const newUrl = `${protocol}://${newHost}${req.url}`;
+      return reply.redirect(newUrl, 301);
+    }
+  });
+
   // Plugins
   app.register(helmet);
   app.register(cors, { origin: true, credentials: true });
   app.register(cookie);
+  await registerGoogleOAuth(app);
 
   // Routes
   app.register(authRoutes, { prefix: "/auth" });

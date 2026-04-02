@@ -1,5 +1,6 @@
-import { SafeUser, userRepository } from "../repositories/user.repository.js";
+import { SafeUser, userRepository, User } from "../repositories/user.repository.js";
 import { refreshTokenRepository } from "../repositories/refresh-token.repository.js";
+import { tokenService } from "./token.service.js";
 import { rbacRepository } from "../repositories/rbac.repository.js";
 import { passwordResetRepository } from "../repositories/password-reset.repository.js";
 import { rateLimiterService } from "./rate-limiter.service.js";
@@ -17,6 +18,7 @@ import { EmailProducer } from "../queues/mail.queue.js";
 
 export const RegisterSchema = z.object({
   email: z.string().email(),
+  username: z.string().min(3).max(32).regex(/^[a-zA-Z0-9._-]+$/, "Invalid username format"),
   password: z.string().min(8).max(128),
 });
 
@@ -50,12 +52,16 @@ export class AuthService {
    * Registers a new user. Performs initial bcrypt hashing.
    */
   public async register(input: RegisterInput): Promise<SafeUser> {
-    const existing = await userRepository.findByEmail(input.email);
-    if (existing) {
+    const existingEmail = await userRepository.findByEmail(input.email);
+    const existingUsername = await userRepository.findByUsername(input.username);
+
+    if (existingEmail || existingUsername) {
       // Prevent enumeration: pretend creation was successful
       return {
         id: crypto.randomUUID(),
         email: input.email,
+        username: input.username,
+        google_id: null,
         mfa_enabled: false,
         is_verified: false,
         created_at: new Date(),
@@ -68,6 +74,7 @@ export class AuthService {
     // Wrapped purely in User shape
     const newUser = await userRepository.create({
       email: input.email,
+      username: input.username,
       password_hash,
       mfa_enabled: false,
     });
@@ -107,7 +114,7 @@ export class AuthService {
     
     // Mitigate timing attacks by always attempting a bcrypt hash compare regardless
     let matched = false;
-    if (user) {
+    if (user && user.password_hash) {
       matched = await CryptoUtils.comparePassword(
         input.password,
         user.password_hash
@@ -133,31 +140,18 @@ export class AuthService {
     // sending temporary status demanding MFA submission. Handled based on user schema.
     const mfaPassed = !user.mfa_enabled;
 
-    // Access token formulation
-    const accessToken = await JwtUtils.signAccessToken({
-      userId: user.id,
+    const { accessToken, refreshToken } = await tokenService.provisionTokens(
+      user,
       roles,
       permissions,
-      mfaPassed,
-      isVerified: user.is_verified,
-    });
-
-    // Refresh token provisioning -> hashing it immediately, then persisting the hash.
-    const rawRefreshToken = CryptoUtils.generateRefreshToken();
-    const tokenHash = CryptoUtils.hashRefreshToken(rawRefreshToken);
-    const expiresAt = new Date(Date.now() + config.JWT_REFRESH_TOKEN_TTL * 1000);
-
-    await refreshTokenRepository.create({
-      user_id: user.id,
-      token_hash: tokenHash,
-      expires_at: expiresAt,
-    });
+      mfaPassed
+    );
 
     const safeUser = userRepository.constructor.prototype.constructor.toSafeUser(user);
 
     return {
       accessToken,
-      refreshToken: rawRefreshToken, // Clear-text token is given back strictly ONCE to the controller
+      refreshToken, // Clear-text token is given back strictly ONCE to the controller
       user: safeUser,
     };
   }
@@ -190,27 +184,15 @@ export class AuthService {
 
     const { roles, permissions } = await rbacRepository.getUserRolesAndPermissions(storedToken.user_id);
     
-    const newAccessToken = await JwtUtils.signAccessToken({
-      userId: user.id,
+    const { accessToken, refreshToken: newRawRefreshToken } = await tokenService.provisionTokens(
+      user,
       roles,
       permissions,
-      mfaPassed: !user.mfa_enabled,
-      isVerified: user.is_verified,
-    });
-
-    // 3. Provision fully new rotating refresh token
-    const newRawRefreshToken = CryptoUtils.generateRefreshToken();
-    const newHash = CryptoUtils.hashRefreshToken(newRawRefreshToken);
-    const expiresAt = new Date(Date.now() + config.JWT_REFRESH_TOKEN_TTL * 1000);
-
-    await refreshTokenRepository.create({
-      user_id: user.id,
-      token_hash: newHash,
-      expires_at: expiresAt,
-    });
+      !user.mfa_enabled
+    );
 
     return {
-      accessToken: newAccessToken,
+      accessToken,
       refreshToken: newRawRefreshToken
     };
   }
