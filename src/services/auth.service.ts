@@ -118,7 +118,11 @@ export class AuthService {
     }
 
     if (!user || !matched) {
-      throw AppError.unauthorized("Invalid credentials");
+      throw AppError.forbidden("Invalid Credentials");
+    }
+
+    if (!user.is_verified) {
+      throw AppError.forbidden("Invalid Credentials");
     }
 
     // 2. Obtain User Roles AND Permissions inside unified sweep

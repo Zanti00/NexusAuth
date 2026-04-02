@@ -46,17 +46,42 @@ describe("AuthService", () => {
   });
 
   describe("login", () => {
-    it("should throw 'Invalid credentials' silently doing bcrypt compare on absent users to prevent timing attacks", async () => {
+    it("should throw 403 Forbidden 'Invalid Credentials' silently doing bcrypt compare on absent users to prevent timing attacks", async () => {
       vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(null);
       vi.mocked(CryptoUtils.hashPassword).mockResolvedValueOnce("dummy-hash-consume-cpu");
 
-      await expect(authService.login({ email: "x@test.com", password: "pwd" }, "127.0.0.1")).rejects.toThrow(AppError);
+      const promise = authService.login({ email: "x@test.com", password: "pwd" }, "127.0.0.1");
+      
+      await expect(promise).rejects.toThrow(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 403, message: "Invalid Credentials" });
       
       expect(CryptoUtils.hashPassword).toHaveBeenCalledWith("pwd"); // Time normalization check
     });
 
-    it("should return full AuthTokens on valid credential matched mappings", async () => {
-      const mockUser = { id: "u123", email: "y@test.com", password_hash: "hash", mfa_enabled: false };
+    it("should throw 403 Forbidden 'Invalid Credentials' on incorrect password", async () => {
+      const mockUser = { id: "u123", email: "y@test.com", password_hash: "hash", is_verified: true };
+      vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(mockUser as any);
+      vi.mocked(CryptoUtils.comparePassword).mockResolvedValueOnce(false);
+
+      const promise = authService.login({ email: "y@test.com", password: "pwd" }, "127.0.0.1");
+
+      await expect(promise).rejects.toThrow(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 403, message: "Invalid Credentials" });
+    });
+
+    it("should throw 403 Forbidden 'Invalid Credentials' on unverified email status", async () => {
+      const mockUser = { id: "u123", email: "y@test.com", password_hash: "hash", is_verified: false };
+      vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(mockUser as any);
+      vi.mocked(CryptoUtils.comparePassword).mockResolvedValueOnce(true);
+
+      const promise = authService.login({ email: "y@test.com", password: "pwd" }, "127.0.0.1");
+
+      await expect(promise).rejects.toThrow(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 403, message: "Invalid Credentials" });
+    });
+
+    it("should return full AuthTokens on valid credential matched mappings and verified email", async () => {
+      const mockUser = { id: "u123", email: "y@test.com", password_hash: "hash", mfa_enabled: false, is_verified: true };
       vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(mockUser as any);
       vi.mocked(CryptoUtils.comparePassword).mockResolvedValueOnce(true);
       vi.mocked(rbacRepository.getUserRolesAndPermissions).mockResolvedValueOnce({ roles: [], permissions: [] });
