@@ -1,6 +1,7 @@
 import { SafeUser, userRepository } from "../repositories/user.repository.js";
 import { refreshTokenRepository } from "../repositories/refresh-token.repository.js";
 import { rbacRepository } from "../repositories/rbac.repository.js";
+import { passwordResetRepository } from "../repositories/password-reset.repository.js";
 import { rateLimiterService } from "./rate-limiter.service.js";
 import { CryptoUtils } from "../utils/crypto.js";
 import { JwtUtils } from "../utils/jwt.js";
@@ -24,8 +25,19 @@ export const LoginSchema = z.object({
   password: z.string().min(8).max(128),
 });
 
+export const ForgotPasswordSchema = z.object({
+  email: z.string().email(),
+});
+
+export const ResetPasswordSchema = z.object({
+  token: z.string().min(1),
+  password: z.string().min(8).max(128),
+});
+
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 export type LoginInput = z.infer<typeof LoginSchema>;
+export type ForgotPasswordInput = z.infer<typeof ForgotPasswordSchema>;
+export type ResetPasswordInput = z.infer<typeof ResetPasswordSchema>;
 
 export interface AuthTokens {
   accessToken: string;
@@ -67,7 +79,18 @@ export class AuthService {
     return userRepository.constructor.prototype.constructor.toSafeUser(newUser);
   }
 
-  public async verifyUser(userId: string): Promise <void> {
+  public async verifyUser(userId: string): Promise<void> {
+    const user = await userRepository.findById(userId);
+
+    if (!user) {
+      throw AppError.notFound("User not found");
+    }
+
+    if (user.is_verified) {
+      // Idempotency check: don't update if already verified
+      return;
+    }
+
     await userRepository.updateVerificationStatus(userId, true);
   }
 
@@ -204,6 +227,53 @@ export class AuthService {
     } else {
       await refreshTokenRepository.revokeAllForUser(userId);
     }
+  }
+
+  /**
+   * Generates a password reset token and queues an email if the user exists.
+   * Generic response is returned to prevent email enumeration.
+   */
+  public async forgotPassword(input: ForgotPasswordInput): Promise<void> {
+    const user = await userRepository.findByEmail(input.email);
+    if (!user) {
+      // Return early to prevent enumeration, but do nothing (pretend it's sent)
+      return;
+    }
+
+    const rawToken = CryptoUtils.generateRandomToken(32);
+    const tokenHash = CryptoUtils.hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+
+    await passwordResetRepository.create({
+      user_id: user.id,
+      token_hash: tokenHash,
+      expires_at: expiresAt,
+    });
+
+    await EmailProducer.addPasswordResetEmail(user.email, rawToken);
+  }
+
+  /**
+   * Validates the reset token and updates the user's password.
+   * Also revokes all active refresh tokens for the user as a security measure.
+   */
+  public async resetPassword(input: ResetPasswordInput): Promise<void> {
+    const tokenHash = CryptoUtils.hashToken(input.token);
+    const resetRecord = await passwordResetRepository.findValidToken(tokenHash);
+
+    if (!resetRecord) {
+      throw AppError.badRequest("Invalid or expired reset token");
+    }
+
+    // 1. Update password
+    const passwordHash = await CryptoUtils.hashPassword(input.password);
+    await userRepository.updatePassword(resetRecord.user_id, passwordHash);
+
+    // 2. Mark token as used
+    await passwordResetRepository.markAsUsed(resetRecord.id);
+
+    // 3. Revoke all refresh tokens (Security best practice: kill sessions after password change)
+    await refreshTokenRepository.revokeAllForUser(resetRecord.user_id);
   }
 }
 

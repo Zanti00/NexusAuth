@@ -3,6 +3,8 @@ import {
   authService,
   RegisterSchema,
   LoginSchema,
+  ForgotPasswordSchema,
+  ResetPasswordSchema,
 } from "../services/auth.service.js";
 import { config } from "../config/index.js";
 import { AppError } from "../utils/errors.js";
@@ -33,7 +35,7 @@ export class AuthController {
   public async verify(req: FastifyRequest, reply: FastifyReply) {
     const { token } = req.query as { token: string };
 
-    const LoginUrl = "http://localhost:3000/login?verified=true";
+    const LoginUrl = "http://localhost:3000/login";
 
     if (!token) {
       throw AppError.badRequest("Missing verification token");
@@ -43,6 +45,15 @@ export class AuthController {
       const payload = await tokenUtils.verifyVerificationToken(token);
 
       await authService.verifyUser(payload.userId);
+
+      // Set a short-lived flash cookie so the frontend can show the "Verified" toast
+      // httpOnly is false so the client-side JavaScript can read and delete it
+      reply.setCookie("verified_toast", "true", {
+        path: "/",
+        maxAge: 30, // Expires in 30 seconds (plenty for a redirect)
+        httpOnly: false,
+        secure: config.NODE_ENV === "production",
+      });
 
       return reply.redirect(LoginUrl);
     } catch (error) {
@@ -59,11 +70,16 @@ export class AuthController {
 
     const authTokens = await authService.login(input, ipAddress);
 
-    // The Refresh Token is securely stored inside this HttpOnly browser cache
-    // The Access Token defaults directly to payload body or also cookie based on preference, here relying on user prompt (refresh token explicitly needs httponly cookie)
+    // 1. Set standard HttpOnly Refresh Token cookie for secure rotation
     reply.setCookie("refresh_token", authTokens.refreshToken, {
       ...COOKIE_OPTIONS,
-      maxAge: config.JWT_REFRESH_TOKEN_TTL, // TTL matching env defined cookie rules
+      maxAge: config.JWT_REFRESH_TOKEN_TTL,
+    });
+
+    // 2. Set HttpOnly Access Token cookie for immediate browser-based auth/SSO
+    reply.setCookie("access_token", authTokens.accessToken, {
+      ...COOKIE_OPTIONS,
+      maxAge: config.JWT_ACCESS_TOKEN_TTL,
     });
 
     return reply.status(200).send({
@@ -85,10 +101,15 @@ export class AuthController {
     // 2. Refresh cycle: Service strictly generates identically constrained single-use elements
     const authTokens = await authService.refresh(rawRefreshToken);
 
-    // 3. Issue the new single-use Refresh Token via secure Cookie pipeline
+    // 3. Update both secure Cookie pipelines with new rotating tokens
     reply.setCookie("refresh_token", authTokens.refreshToken, {
       ...COOKIE_OPTIONS,
       maxAge: config.JWT_REFRESH_TOKEN_TTL,
+    });
+
+    reply.setCookie("access_token", authTokens.accessToken, {
+      ...COOKIE_OPTIONS,
+      maxAge: config.JWT_ACCESS_TOKEN_TTL,
     });
 
     // 4. Return new rotating Access Token over API
@@ -106,7 +127,7 @@ export class AuthController {
   public async logout(req: FastifyRequest, reply: FastifyReply) {
     const rawRefreshToken = req.cookies.refresh_token;
     const authHeader = req.headers.authorization;
-    const accessToken = authHeader?.split(" ")[1];
+    const accessToken = authHeader?.split(" ")[1] || req.cookies.access_token;
 
     if (!accessToken || !req.user) {
       throw AppError.unauthorized("Authentication required for logout");
@@ -115,8 +136,9 @@ export class AuthController {
     // Completely invalidate the payload combinations asynchronously into redis blocklist + DB revokes
     await authService.logout(accessToken, req.user.userId, rawRefreshToken);
 
-    // Actively clear cookie
+    // Actively clear cookies
     reply.clearCookie("refresh_token", COOKIE_OPTIONS);
+    reply.clearCookie("access_token", COOKIE_OPTIONS);
 
     return reply.status(200).send({
       success: true,
@@ -132,6 +154,32 @@ export class AuthController {
     const jwks = await JwtUtils.getJWKS();
 
     return reply.status(200).send(jwks);
+  }
+
+  /**
+   * Triggers the forgot password flow.
+   */
+  public async forgotPassword(req: FastifyRequest, reply: FastifyReply) {
+    const input = ForgotPasswordSchema.parse(req.body);
+    await authService.forgotPassword(input);
+
+    return reply.status(200).send({
+      success: true,
+      message: "If the email exists, a reset link has been sent.",
+    });
+  }
+
+  /**
+   * Resets the user's password using a valid token.
+   */
+  public async resetPassword(req: FastifyRequest, reply: FastifyReply) {
+    const input = ResetPasswordSchema.parse(req.body);
+    await authService.resetPassword(input);
+
+    return reply.status(200).send({
+      success: true,
+      message: "Password successfully updated",
+    });
   }
 }
 

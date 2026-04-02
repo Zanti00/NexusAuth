@@ -35,6 +35,20 @@ export const CryptoUtils = {
   },
 
   /**
+   * Generates a cryptographically secure random token in hex format.
+   */
+  generateRandomToken(bytes: number = 32): string {
+    return crypto.randomBytes(bytes).toString("hex");
+  },
+
+  /**
+   * Generic SHA-256 hasher for tokens (Reset Password, etc.)
+   */
+  hashToken(token: string): string {
+    return crypto.createHash("sha256").update(token).digest("hex");
+  },
+
+  /**
    * AES-256-GCM Encryption standard to safeguard TOTP secrets natively at rest over PG.
    */
   encryptMfaData(data: string): string {

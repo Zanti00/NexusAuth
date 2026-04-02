@@ -4,7 +4,7 @@ import { config } from "../config/index";
 interface EmailJobPayload {
     to: string,
     token: string,
-    type: 'verification'
+    type: 'verification' | 'reset-password'
 }
 
 export const emailQueue = new Queue("email-queue", {
@@ -17,6 +17,14 @@ export class EmailProducer {
             to,
             token,
             type: 'verification'
+        });
+    }
+
+    static async addPasswordResetEmail(to: string, token: string){
+        await emailQueue.add("send-password-reset", {
+            to,
+            token,
+            type: 'reset-password'
         });
     }
 }

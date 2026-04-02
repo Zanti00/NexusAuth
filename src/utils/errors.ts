@@ -18,6 +18,10 @@ export class AppError extends Error {
     return new AppError(401, message, code);
   }
 
+  static notFound(message: string, code = "NOT_FOUND") {
+    return new AppError(404, message, code);
+  }
+
   static forbidden(message: string, code = "FORBIDDEN") {
     return new AppError(403, message, code);
   }

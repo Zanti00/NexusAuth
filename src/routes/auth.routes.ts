@@ -14,6 +14,9 @@ export async function authRoutes(app: FastifyInstance) {
     { preHandler: loginRateLimiter },
     authController.login.bind(authController)
   );
+
+  app.post("/forgot-password", authController.forgotPassword.bind(authController));
+  app.post("/reset-password", authController.resetPassword.bind(authController));
   
   app.post("/refresh", authController.refresh.bind(authController));
   app.get("/.well-known/jwks.json", authController.jwks.bind(authController));

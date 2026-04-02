@@ -137,6 +137,24 @@ export class UserRepository extends BaseRepository {
     if (!user) throw new Error("User not found or update failed");
     return user;
 }
+  public async updatePassword(
+    id: string,
+    passwordHash: string,
+    client?: PoolClient
+  ): Promise<User> {
+    const query = `
+      UPDATE users 
+      SET 
+        password_hash = $2, 
+        updated_at = NOW()
+      WHERE id = $1
+      RETURNING id, email, password_hash, mfa_enabled, is_verified, mfa_secret, created_at, updated_at;
+    `;
+    const params = [id, passwordHash];
+    const user = await this.queryOne<User>(query, params, client);
+    if (!user) throw new Error("User not found or update failed");
+    return user;
+  }
 }
 
 

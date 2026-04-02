@@ -11,6 +11,9 @@ const worker = new Worker("email-queue", async (job: Job) => {
     if (job.data.type === 'verification') {
         const { to, token } = job.data;
         await emailService.sendVerificationEmail(to, token);
+    } else if (job.data.type === 'reset-password') {
+        const { to, token } = job.data;
+        await emailService.sendPasswordResetEmail(to, token);
     }
 }, {
     connection,

@@ -18,6 +18,7 @@ const schema = z.object({
   SMTP_USER: z.string(),
   SMTP_PASS: z.string(),
   SMTP_FROM: z.string(),
+  FRONTEND_URL: z.string().url().default("http://localhost:3000"),
 
 });
 

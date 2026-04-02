@@ -8,12 +8,22 @@ export async function authMiddleware(
   req: FastifyRequest,
   reply: FastifyReply
 ) {
+  let token: string | undefined;
+
+  // 1. Try to extract from Authorization Header
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    throw AppError.unauthorized("Missing or invalid authentication token");
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    token = authHeader.split(" ")[1];
   }
 
-  const token = authHeader.split(" ")[1];
+  // 2. Fallback: Try to extract from HttpOnly cookie
+  if (!token) {
+    token = req.cookies.access_token;
+  }
+
+  if (!token) {
+    throw AppError.unauthorized("Missing or invalid authentication token");
+  }
 
   try {
     // 1. Check Redis blocklist explicitly for proactive revocation (e.g. from logout)
