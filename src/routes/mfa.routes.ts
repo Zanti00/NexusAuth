@@ -10,5 +10,6 @@ export async function mfaRoutes(app: FastifyInstance) {
     protectedRoutes.post("/enroll", mfaController.enroll.bind(mfaController));
     protectedRoutes.post("/verify", mfaController.verify.bind(mfaController));
     protectedRoutes.post("/disable", mfaController.disable.bind(mfaController));
+    protectedRoutes.post("/codes/regenerate", mfaController.regenerateBackupCodes.bind(mfaController));
   });
 }

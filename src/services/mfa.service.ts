@@ -1,12 +1,12 @@
-import { OTP } from "otplib";
+import { generateSecret, generateURI, verify } from "otplib";
 import qrcode from "qrcode";
 import { userRepository } from "../repositories/user.repository.js";
 import { CryptoUtils } from "../utils/crypto.js";
 import { AppError } from "../utils/errors.js";
-import crypto from "node:crypto";
+import nodeCrypto from "node:crypto";
 
-// Configure otplib for TOTP, with a 1-step time skew tolerance built into verify
-const otp = new OTP({ strategy: "totp" });
+// Use standard functional exports from otplib v13 for the best ESM compatibility
+// These functions are async and take configuration objects
 
 /**
  * Shape of the unencrypted JSON payload stored physically in the database.
@@ -20,31 +20,43 @@ export class MfaService {
   /**
    * Generates a new secret mathematically and provides the QR scanning URL + Backup keys.
    */
-  public async enroll(userId: string, email: string) {
+  public async enroll(userId: string) {
     const user = await userRepository.findById(userId);
     if (!user) throw AppError.unauthorized("User not found");
     if (user.mfa_enabled) {
       throw AppError.conflict("MFA is already enabled");
     }
 
-    const secret = otp.generateSecret();
-    const otpauth = otp.generateURI({
-      issuer: "NexusAuth",
-      label: email,
+    let secret: string;
+    let backupCodes: string[];
+
+    // If an enrollment is already in progress, reuse the existing secret/backups
+    if (user.mfa_secret) {
+      const decryptedStr = CryptoUtils.decryptMfaData(user.mfa_secret);
+      const metadata: MfaMetadata = JSON.parse(decryptedStr);
+      secret = metadata.secret;
+      backupCodes = metadata.backupCodes;
+    } else {
+      secret = generateSecret();
+      // Provide 10 securely random backup codes
+      backupCodes = Array.from({ length: 10 }).map(() =>
+        nodeCrypto.randomBytes(4).toString("hex"),
+      );
+
+      const metadata: MfaMetadata = { secret, backupCodes };
+      // Encrypt at rest via GCM exactly mapping string bytes dynamically
+      const encryptedData = CryptoUtils.encryptMfaData(
+        JSON.stringify(metadata),
+      );
+      await userRepository.updateMfa(userId, false, encryptedData);
+    }
+
+    const otpauth = generateURI({
       secret,
+      label: user.email,
+      issuer: "NexusAuth",
     });
-
-    // Provide 10 securely random backup codes
-    const backupCodes = Array.from({ length: 10 }).map(() =>
-      crypto.randomBytes(4).toString("hex"),
-    );
-
-    const metadata: MfaMetadata = { secret, backupCodes };
-
-    // Encrypt at rest via GCM exactly mapping string bytes dynamically
-    const encryptedData = CryptoUtils.encryptMfaData(JSON.stringify(metadata));
-
-    await userRepository.updateMfa(userId, false, encryptedData);
+    console.log(`[MFA DEBUG] Enrollment URI: ${otpauth}`);
 
     // Return the visual mapping URI and the 1x viewable codes natively
     const qrCodeUrl = await qrcode.toDataURL(otpauth);
@@ -60,7 +72,10 @@ export class MfaService {
    * Evaluates the submitted token. Supports both standard TOTP validation AND checking against backups dynamically.
    * Tolerates a 1 step skew naturally.
    */
-  public async verify(userId: string, token: string): Promise<boolean> {
+  public async verify(
+    userId: string,
+    token: string,
+  ): Promise<{ backupCodes: string[] }> {
     const user = await userRepository.findById(userId);
     if (!user || !user.mfa_secret) {
       throw AppError.unauthorized("MFA setup is not found or valid.");
@@ -69,19 +84,27 @@ export class MfaService {
     const decryptedStr = CryptoUtils.decryptMfaData(user.mfa_secret);
     const metadata: MfaMetadata = JSON.parse(decryptedStr);
 
-    // Check TOTP with +/-1 window tolerance via epochTolerance
-    const verification = await otp.verify({
+    // Check TOTP validity using the standard verify() method
+    // result is any to handle polymorphic return from otplib v13
+    const result: any = await verify({
       token,
       secret: metadata.secret,
-      epochTolerance: 1,
+      epochTolerance: 1, // tolerance for +/- 30 seconds
     });
-    let isValidTemplate = verification.valid;
+    const isValidTemplate =
+      result === true ||
+      (result && typeof result === "object" && result.valid === true);
+
+    // Server-side logging for debug visibility
+    console.log(`[MFA DEBUG] Server Time: ${new Date().toISOString()}`);
+    console.log(
+      `[MFA DEBUG] User: ${userId} | Token: ${token} | Library Result: ${JSON.stringify(result)} | Final Choice: ${isValidTemplate}`,
+    );
 
     // Check Backup Rules if standard fails
     if (!isValidTemplate) {
       const backupIndex = metadata.backupCodes.findIndex((b) => b === token);
       if (backupIndex !== -1) {
-        isValidTemplate = true;
         // Strip out the used backup directly and write back into persistence safely updating record exactly
         metadata.backupCodes.splice(backupIndex, 1);
         const newlyEncrypted = CryptoUtils.encryptMfaData(
@@ -89,7 +112,7 @@ export class MfaService {
         );
         // Persist true active usage explicitly mapping the used code removal cleanly
         await userRepository.updateMfa(userId, true, newlyEncrypted);
-        return true;
+        return { backupCodes: metadata.backupCodes };
       }
     }
 
@@ -102,7 +125,7 @@ export class MfaService {
       await userRepository.updateMfa(userId, true, user.mfa_secret);
     }
 
-    return true;
+    return { backupCodes: metadata.backupCodes };
   }
 
   /**
@@ -115,6 +138,31 @@ export class MfaService {
     // Wiping traces completely mapping the fallback into Nulls
     await userRepository.updateMfa(userId, false, null);
     return true;
+  }
+
+  /**
+   * Generates a fresh set of backup codes, replacing old ones.
+   */
+  public async regenerateBackupCodes(userId: string): Promise<string[]> {
+    const user = await userRepository.findById(userId);
+    if (!user || !user.mfa_secret || !user.mfa_enabled) {
+      throw AppError.badRequest("MFA must be enabled to regenerate codes");
+    }
+
+    const decryptedStr = CryptoUtils.decryptMfaData(user.mfa_secret);
+    const metadata: MfaMetadata = JSON.parse(decryptedStr);
+
+    // Generate 10 new codes
+    const newBackupCodes = Array.from({ length: 10 }).map(() =>
+      nodeCrypto.randomBytes(4).toString("hex"),
+    );
+
+    metadata.backupCodes = newBackupCodes;
+
+    const newlyEncrypted = CryptoUtils.encryptMfaData(JSON.stringify(metadata));
+    await userRepository.updateMfa(userId, true, newlyEncrypted);
+
+    return newBackupCodes;
   }
 }
 

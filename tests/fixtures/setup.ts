@@ -11,6 +11,9 @@ process.env.SMTP_HOST = "localhost";
 process.env.SMTP_USER = "test";
 process.env.SMTP_PASS = "test";
 process.env.SMTP_FROM = "test@test.com";
+process.env.GOOGLE_CLIENT_ID = "test-client-id";
+process.env.GOOGLE_CLIENT_SECRET = "test-client-secret";
+process.env.GOOGLE_CALLBACK_URL = "http://localhost:3001/auth/google/callback";
 
 // Common global test preparation
 vi.mock("../../src/db/redis.js", () => {

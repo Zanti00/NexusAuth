@@ -1,4 +1,8 @@
-import { SafeUser, userRepository, User } from "../repositories/user.repository.js";
+import {
+  SafeUser,
+  userRepository,
+  User,
+} from "../repositories/user.repository.js";
 import { refreshTokenRepository } from "../repositories/refresh-token.repository.js";
 import { tokenService } from "./token.service.js";
 import { rbacRepository } from "../repositories/rbac.repository.js";
@@ -18,7 +22,11 @@ import { EmailProducer } from "../queues/mail.queue.js";
 
 export const RegisterSchema = z.object({
   email: z.string().email(),
-  username: z.string().min(3).max(32).regex(/^[a-zA-Z0-9._-]+$/, "Invalid username format"),
+  username: z
+    .string()
+    .min(3)
+    .max(32)
+    .regex(/^[a-zA-Z0-9._-]+$/, "Invalid username format"),
   password: z.string().min(8).max(128),
 });
 
@@ -53,7 +61,9 @@ export class AuthService {
    */
   public async register(input: RegisterInput): Promise<SafeUser> {
     const existingEmail = await userRepository.findByEmail(input.email);
-    const existingUsername = await userRepository.findByUsername(input.username);
+    const existingUsername = await userRepository.findByUsername(
+      input.username,
+    );
 
     if (existingEmail || existingUsername) {
       // Prevent enumeration: pretend creation was successful
@@ -70,7 +80,7 @@ export class AuthService {
     }
 
     const password_hash = await CryptoUtils.hashPassword(input.password);
-    
+
     // Wrapped purely in User shape
     const newUser = await userRepository.create({
       email: input.email,
@@ -79,7 +89,10 @@ export class AuthService {
       mfa_enabled: false,
     });
 
-    const token = await tokenUtils.generateVerificationToken(newUser.id, newUser.email);
+    const token = await tokenUtils.generateVerificationToken(
+      newUser.id,
+      newUser.email,
+    );
 
     await EmailProducer.addVerificationEmail(newUser.email, token);
 
@@ -107,17 +120,17 @@ export class AuthService {
    */
   public async login(
     input: LoginInput,
-    ipAddress: string
+    ipAddress: string,
   ): Promise<AuthTokens> {
     // 1. Fetch User & Identity Check
     const user = await userRepository.findByEmail(input.email);
-    
+
     // Mitigate timing attacks by always attempting a bcrypt hash compare regardless
     let matched = false;
     if (user && user.password_hash) {
       matched = await CryptoUtils.comparePassword(
         input.password,
-        user.password_hash
+        user.password_hash,
       );
     } else {
       // Run generic compare to consume comparable CPU time
@@ -133,9 +146,10 @@ export class AuthService {
     }
 
     // 2. Obtain User Roles AND Permissions inside unified sweep
-    const { roles, permissions } = await rbacRepository.getUserRolesAndPermissions(user.id);
+    const { roles, permissions } =
+      await rbacRepository.getUserRolesAndPermissions(user.id);
 
-    // 4. Token generation block 
+    // 4. Token generation block
     // Usually MFA requirement logic halts standard token issuance here,
     // sending temporary status demanding MFA submission. Handled based on user schema.
     const mfaPassed = !user.mfa_enabled;
@@ -144,10 +158,11 @@ export class AuthService {
       user,
       roles,
       permissions,
-      mfaPassed
+      mfaPassed,
     );
 
-    const safeUser = userRepository.constructor.prototype.constructor.toSafeUser(user);
+    const safeUser =
+      userRepository.constructor.prototype.constructor.toSafeUser(user);
 
     return {
       accessToken,
@@ -159,18 +174,20 @@ export class AuthService {
   /**
    * Refreshes JWT session ensuring tokens are single-use heavily restricted objects
    */
-  public async refresh(rawRefreshToken: string): Promise<Pick<AuthTokens, "accessToken" | "refreshToken">> {
+  public async refresh(
+    rawRefreshToken: string,
+  ): Promise<Pick<AuthTokens, "accessToken" | "refreshToken">> {
     const hash = CryptoUtils.hashRefreshToken(rawRefreshToken);
     const storedToken = await refreshTokenRepository.findActiveToken(hash);
 
     if (!storedToken) {
       // Security standard: If a recycled token is presented, block/revoke others to curb malicious reuse.
-      // But for pure "not found" / exact reuse detection, ideally we revoke everything. This prompt specifies "single-use". 
+      // But for pure "not found" / exact reuse detection, ideally we revoke everything. This prompt specifies "single-use".
       // If we do single-use correctly, reused tokens will be flagged "revoked=true" inherently on second use.
       const reusedToken = await refreshTokenRepository.findByHash(hash);
       if (reusedToken && reusedToken.revoked) {
-         // Suspected replay, revoke all legitimate sessions
-         await refreshTokenRepository.revokeAllForUser(reusedToken.user_id);
+        // Suspected replay, revoke all legitimate sessions
+        await refreshTokenRepository.revokeAllForUser(reusedToken.user_id);
       }
       throw AppError.unauthorized("Expired or invalid refresh token");
     }
@@ -182,27 +199,36 @@ export class AuthService {
     const user = await userRepository.findById(storedToken.user_id);
     if (!user) throw AppError.unauthorized("Invalid user");
 
-    const { roles, permissions } = await rbacRepository.getUserRolesAndPermissions(storedToken.user_id);
-    
-    const { accessToken, refreshToken: newRawRefreshToken } = await tokenService.provisionTokens(
-      user,
-      roles,
-      permissions,
-      !user.mfa_enabled
-    );
+    const { roles, permissions } =
+      await rbacRepository.getUserRolesAndPermissions(storedToken.user_id);
+
+    const { accessToken, refreshToken: newRawRefreshToken } =
+      await tokenService.provisionTokens(
+        user,
+        roles,
+        permissions,
+        !user.mfa_enabled,
+      );
 
     return {
       accessToken,
-      refreshToken: newRawRefreshToken
+      refreshToken: newRawRefreshToken,
     };
   }
 
   /**
    * Broad sweep revocation to kill sessions cross-architecture PG+Redis
    */
-  public async logout(accessToken: string, userId: string, rawRefreshToken?: string): Promise<void> {
+  public async logout(
+    accessToken: string,
+    userId: string,
+    rawRefreshToken?: string,
+  ): Promise<void> {
     // 1. Set Access Token explicit blocklist
-    const hashAccess = crypto.createHash("sha256").update(accessToken).digest("hex");
+    const hashAccess = crypto
+      .createHash("sha256")
+      .update(accessToken)
+      .digest("hex");
     // Only lock up to theoretical token maximum lifespan saving Redis cache memory (TTL defined natively)
     await redis.set(`bl:${hashAccess}`, "1", "EX", config.JWT_ACCESS_TOKEN_TTL);
 

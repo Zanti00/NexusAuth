@@ -35,7 +35,7 @@ export class AuthController {
   public async verify(req: FastifyRequest, reply: FastifyReply) {
     const { token } = req.query as { token: string };
 
-    const LoginUrl = "http://localhost:3000/login";
+    const loginUrl = `${config.FRONTEND_URL}/login`;
 
     if (!token) {
       throw AppError.badRequest("Missing verification token");
@@ -55,7 +55,7 @@ export class AuthController {
         secure: config.NODE_ENV === "production",
       });
 
-      return reply.redirect(LoginUrl);
+      return reply.redirect(loginUrl);
     } catch (error) {
       throw AppError.unauthorized("Link is invalid or has expired.");
     }

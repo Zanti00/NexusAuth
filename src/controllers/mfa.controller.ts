@@ -2,6 +2,17 @@ import { FastifyRequest, FastifyReply } from "fastify";
 import { mfaService } from "../services/mfa.service.js";
 import { AppError } from "../utils/errors.js";
 import { z } from "zod";
+import { rbacRepository } from "../repositories/rbac.repository.js";
+import { userRepository } from "../repositories/user.repository.js";
+import { tokenService } from "../services/token.service.js";
+import { config } from "../config/index.js";
+
+const COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: config.NODE_ENV === "production",
+  sameSite: "strict" as const,
+  path: "/",
+};
 
 // Body schema definitions targeting clean integer/string conversions implicitly handling standard validation
 const VerifyMfaSchema = z.object({
@@ -18,10 +29,7 @@ export class MfaController {
     // The user identity is securely pulled from stateless JWT mapped payload
     const { userId } = req.user;
     
-    // NOTE: Ideally email comes from the verified token or fetched profile, here we assume it's implicitly part of the context or we get it via a quick lookup if necessary. 
-    // To simplify and decouple DB lookups in middleware, we retrieve it manually or just use "NexusUser" as the placeholder.
-    // The service fetches the user internally and asserts logic. Passing "NexusUser" acts as the generic label for Otplib generated QRs.
-    const result = await mfaService.enroll(userId, "NexusUser");
+    const result = await mfaService.enroll(userId);
 
     return reply.status(200).send({
       success: true,
@@ -36,11 +44,32 @@ export class MfaController {
     if (!req.user) throw AppError.unauthorized("Authentication required");
     const input = VerifyMfaSchema.parse(req.body);
 
-    const verified = await mfaService.verify(req.user.userId, input.token);
+    const { backupCodes } = await mfaService.verify(req.user.userId, input.token);
+
+    // 2. Provision new fully authenticated tokens
+    const user = await userRepository.findById(req.user.userId);
+    if (!user) throw AppError.unauthorized("User not found");
+
+    const { roles, permissions } = await rbacRepository.getUserRolesAndPermissions(user.id);
+    const authTokens = await tokenService.provisionTokens(user, roles, permissions, true);
+
+    // 3. Set standard HttpOnly cookies with new rotating tokens
+    reply.setCookie("refresh_token", authTokens.refreshToken, {
+      ...COOKIE_OPTIONS,
+      maxAge: config.JWT_REFRESH_TOKEN_TTL,
+    });
+
+    reply.setCookie("access_token", authTokens.accessToken, {
+      ...COOKIE_OPTIONS,
+      maxAge: config.JWT_ACCESS_TOKEN_TTL,
+    });
 
     return reply.status(200).send({
-      success: verified,
-      message: "MFA code verified successfully"
+      success: true,
+      data: {
+        accessToken: authTokens.accessToken,
+        backupCodes,
+      },
     });
   }
 
@@ -51,11 +80,25 @@ export class MfaController {
     if (!req.user) throw AppError.unauthorized("Authentication required");
     const input = VerifyMfaSchema.parse(req.body);
 
-    const disabled = await mfaService.disable(req.user.userId, input.token);
+    await mfaService.disable(req.user.userId, input.token);
 
     return reply.status(200).send({
-      success: disabled,
+      success: true,
       message: "MFA disabled securely"
+    });
+  }
+
+  /**
+   * Replaces current backup codes with a new set.
+   */
+  public async regenerateBackupCodes(req: FastifyRequest, reply: FastifyReply) {
+    if (!req.user) throw AppError.unauthorized("Authentication required");
+
+    const backupCodes = await mfaService.regenerateBackupCodes(req.user.userId);
+
+    return reply.status(200).send({
+      success: true,
+      data: { backupCodes },
     });
   }
 }
