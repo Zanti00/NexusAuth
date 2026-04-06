@@ -181,6 +181,22 @@ export class AuthController {
       message: "Password successfully updated",
     });
   }
+
+  /**
+   * Fetches the profile of the currently authenticated user.
+   */
+  public async me(req: FastifyRequest, reply: FastifyReply) {
+    if (!req.user) {
+      throw AppError.unauthorized("Authentication required");
+    }
+
+    const user = await authService.getProfile(req.user.userId);
+
+    return reply.status(200).send({
+      success: true,
+      data: { user },
+    });
+  }
 }
 
 export const authController = new AuthController();

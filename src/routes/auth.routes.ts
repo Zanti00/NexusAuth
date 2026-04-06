@@ -29,6 +29,9 @@ export async function authRoutes(app: FastifyInstance) {
   app.register(async (protectedRoutes) => {
     protectedRoutes.addHook("onRequest", authMiddleware);
 
+    // Fetch the current authenticated user's profile
+    protectedRoutes.get("/me", authController.me.bind(authController));
+
     // Logout leverages Redis Access-Token blocklisting explicitly checking req.user bindings
     protectedRoutes.post("/logout", authController.logout.bind(authController));
   });

@@ -108,4 +108,26 @@ describe("AuthService", () => {
       expect(refreshTokenRepository.revokeAllForUser).toHaveBeenCalledWith("userId");
     });
   });
+
+  describe("getProfile", () => {
+    it("should throw 404 User not found if user does not exist", async () => {
+      vi.mocked(userRepository.findById).mockResolvedValueOnce(null);
+
+      const promise = authService.getProfile("non-existent");
+
+      await expect(promise).rejects.toThrow(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 404, message: "User not found" });
+    });
+
+    it("should return SafeUser if user exists", async () => {
+      const mockUser = { id: "u123", email: "test@test.com", username: "tester" };
+      vi.mocked(userRepository.findById).mockResolvedValueOnce(mockUser as any);
+      userRepository.constructor.prototype.constructor.toSafeUser = vi.fn().mockReturnValue(mockUser);
+
+      const result = await authService.getProfile("u123");
+
+      expect(result.id).toBe("u123");
+      expect(result.username).toBe("tester");
+    });
+  });
 });

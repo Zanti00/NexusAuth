@@ -287,6 +287,17 @@ export class AuthService {
     // 3. Revoke all refresh tokens (Security best practice: kill sessions after password change)
     await refreshTokenRepository.revokeAllForUser(resetRecord.user_id);
   }
+
+  /**
+   * Returns a SafeUser representation of the authenticated user.
+   */
+  public async getProfile(userId: string): Promise<SafeUser> {
+    const user = await userRepository.findById(userId);
+    if (!user) {
+      throw AppError.notFound("User not found");
+    }
+    return userRepository.constructor.prototype.constructor.toSafeUser(user);
+  }
 }
 
 export const authService = new AuthService();

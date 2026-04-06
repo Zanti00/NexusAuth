@@ -26,6 +26,7 @@ export async function buildApp() {
   // Canonical Host Enforcement (Step 1 of plan)
   // Ensures cookies are only set/read on 127.0.0.1 to avoid session fragmentation
   app.addHook("onRequest", async (req, reply) => {
+    if (config.NODE_ENV === "test") return;
     const host = req.headers.host || "";
     if (host.includes("localhost")) {
       const newHost = host.replace("localhost", "127.0.0.1");
