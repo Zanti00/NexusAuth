@@ -1,12 +1,9 @@
 import { generateSecret, generateURI, verify } from "otplib";
 import qrcode from "qrcode";
-import { userRepository } from "../repositories/user.repository.js";
+import { userRepository, User } from "../repositories/user.repository.js";
 import { CryptoUtils } from "../utils/crypto.js";
 import { AppError } from "../utils/errors.js";
 import nodeCrypto from "node:crypto";
-
-// Use standard functional exports from otplib v13 for the best ESM compatibility
-// These functions are async and take configuration objects
 
 /**
  * Shape of the unencrypted JSON payload stored physically in the database.
@@ -52,9 +49,9 @@ export class MfaService {
     }
 
     const otpauth = generateURI({
-      secret,
-      label: user.email,
       issuer: "NexusAuth",
+      label: user.email,
+      secret,
     });
     console.log(`[MFA DEBUG] Enrollment URI: ${otpauth}`);
 
@@ -75,7 +72,7 @@ export class MfaService {
   public async verify(
     userId: string,
     token: string,
-  ): Promise<{ backupCodes: string[] }> {
+  ): Promise<{ user: User; backupCodes: string[] }> {
     const user = await userRepository.findById(userId);
     if (!user || !user.mfa_secret) {
       throw AppError.unauthorized("MFA setup is not found or valid.");
@@ -84,25 +81,24 @@ export class MfaService {
     const decryptedStr = CryptoUtils.decryptMfaData(user.mfa_secret);
     const metadata: MfaMetadata = JSON.parse(decryptedStr);
 
-    // Check TOTP validity using the standard verify() method
-    // result is any to handle polymorphic return from otplib v13
-    const result: any = await verify({
+    // Check TOTP validity using the functional verify API
+    // The epochTolerance: 30 allows for +/- 30 seconds of clock skew
+    const result = await verify({
       token,
       secret: metadata.secret,
-      epochTolerance: 1, // tolerance for +/- 30 seconds
+      epochTolerance: 30,
     });
-    const isValidTemplate =
-      result === true ||
-      (result && typeof result === "object" && result.valid === true);
+
+    const isTotpValid = result.valid;
 
     // Server-side logging for debug visibility
     console.log(`[MFA DEBUG] Server Time: ${new Date().toISOString()}`);
     console.log(
-      `[MFA DEBUG] User: ${userId} | Token: ${token} | Library Result: ${JSON.stringify(result)} | Final Choice: ${isValidTemplate}`,
+      `[MFA DEBUG] User: ${userId} | Token: ${token} | TOTP Valid: ${isTotpValid}`,
     );
 
     // Check Backup Rules if standard fails
-    if (!isValidTemplate) {
+    if (!isTotpValid) {
       const backupIndex = metadata.backupCodes.findIndex((b) => b === token);
       if (backupIndex !== -1) {
         // Strip out the used backup directly and write back into persistence safely updating record exactly
@@ -112,11 +108,11 @@ export class MfaService {
         );
         // Persist true active usage explicitly mapping the used code removal cleanly
         await userRepository.updateMfa(userId, true, newlyEncrypted);
-        return { backupCodes: metadata.backupCodes };
+        return { user, backupCodes: metadata.backupCodes };
       }
     }
 
-    if (!isValidTemplate) {
+    if (!isTotpValid) {
       throw AppError.unauthorized("Invalid MFA code");
     }
 
@@ -125,7 +121,7 @@ export class MfaService {
       await userRepository.updateMfa(userId, true, user.mfa_secret);
     }
 
-    return { backupCodes: metadata.backupCodes };
+    return { user, backupCodes: metadata.backupCodes };
   }
 
   /**

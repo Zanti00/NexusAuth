@@ -1,6 +1,7 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { RateLimiter } from "../utils/rate-limiter.js";
 import { redis } from "../db/redis.js";
+import { config } from "../config/index.js";
 
 const IP_CONFIG = {
   limit: 5,
@@ -28,6 +29,11 @@ export async function forgotPasswordLimiter(
   const ip = req.ip;
   const emailInput = (req.body as any)?.email;
   const normalizedEmail = typeof emailInput === "string" ? emailInput.trim().toLowerCase() : null;
+
+  // 🛡️ SKIP IN DEVELOPMENT
+  if (config.NODE_ENV === "development") {
+    return;
+  }
 
   const ipKey = `rl:fp:ip:${ip}`;
   const emailKey = normalizedEmail ? `rl:fp:email:${normalizedEmail}` : null;

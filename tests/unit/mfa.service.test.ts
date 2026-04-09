@@ -67,7 +67,7 @@ describe("MfaService", () => {
     it("should cleanly allow standard TOTP window verifications unlocking MFA constraints", async () => {
       vi.mocked(userRepository.findById).mockResolvedValueOnce({ mfa_enabled: false, mfa_secret: "encrypted" } as any);
       vi.mocked(CryptoUtils.decryptMfaData).mockReturnValue(JSON.stringify({ secret: "secret", backupCodes: ["code1"] }));
-      mockVerify.mockReturnValue(true);
+      mockVerify.mockResolvedValue({ valid: true });
 
       const result = await mfaService.verify("id123", "000000");
 
@@ -78,7 +78,7 @@ describe("MfaService", () => {
     it("should allow backup codes mapping naturally removing used components", async () => {
       vi.mocked(userRepository.findById).mockResolvedValueOnce({ mfa_enabled: true, mfa_secret: "encrypted" } as any);
       vi.mocked(CryptoUtils.decryptMfaData).mockReturnValue(JSON.stringify({ secret: "secret", backupCodes: ["backup123"] }));
-      mockVerify.mockReturnValue(false); // TOTP fails
+      mockVerify.mockResolvedValue({ valid: false }); // TOTP fails
       vi.mocked(CryptoUtils.encryptMfaData).mockReturnValue("new-encrypted-data");
 
       const result = await mfaService.verify("id123", "backup123");
@@ -87,13 +87,21 @@ describe("MfaService", () => {
       expect(CryptoUtils.encryptMfaData).toHaveBeenCalledWith(JSON.stringify({ secret: "secret", backupCodes: [] }));
       expect(userRepository.updateMfa).toHaveBeenCalledWith("id123", true, "new-encrypted-data");
     });
+
+    it("should throw error if both TOTP and backup codes are invalid", async () => {
+      vi.mocked(userRepository.findById).mockResolvedValueOnce({ mfa_enabled: true, mfa_secret: "encrypted" } as any);
+      vi.mocked(CryptoUtils.decryptMfaData).mockReturnValue(JSON.stringify({ secret: "secret", backupCodes: ["backup123"] }));
+      mockVerify.mockResolvedValue({ valid: false }); // TOTP fails
+
+      await expect(mfaService.verify("id123", "wrong-code")).rejects.toThrow("Invalid MFA code");
+    });
   });
 
   describe("disable", () => {
     it("nullifies secrets wiping all access once verified completely natively", async () => {
       vi.mocked(userRepository.findById).mockResolvedValueOnce({ mfa_enabled: true, mfa_secret: "encrypted" } as any);
       vi.mocked(CryptoUtils.decryptMfaData).mockReturnValue(JSON.stringify({ secret: "secret", backupCodes: [] }));
-      mockVerify.mockReturnValue(true);
+      mockVerify.mockResolvedValue({ valid: true });
 
       const result = await mfaService.disable("id123", "000000");
 

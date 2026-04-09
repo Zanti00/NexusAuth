@@ -2,6 +2,7 @@ import {
   SafeUser,
   userRepository,
   User,
+  UserRepository,
 } from "../repositories/user.repository.js";
 import { refreshTokenRepository } from "../repositories/refresh-token.repository.js";
 import { tokenService } from "./token.service.js";
@@ -49,11 +50,18 @@ export type LoginInput = z.infer<typeof LoginSchema>;
 export type ForgotPasswordInput = z.infer<typeof ForgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof ResetPasswordSchema>;
 
-export interface AuthTokens {
-  accessToken: string;
-  refreshToken: string; // the raw unhashed generator token string
+export interface LoginMfaRequired {
+  type: "MFA_REQUIRED";
+  mfaToken: string;
   user: SafeUser;
 }
+
+export interface LoginSuccess {
+  type: "SUCCESS";
+  tokens: AuthTokens;
+}
+
+export type LoginResult = LoginMfaRequired | LoginSuccess;
 
 export class AuthService {
   /**
@@ -96,7 +104,7 @@ export class AuthService {
 
     await EmailProducer.addVerificationEmail(newUser.email, token);
 
-    return userRepository.constructor.prototype.constructor.toSafeUser(newUser);
+    return UserRepository.toSafeUser(newUser);
   }
 
   public async verifyUser(userId: string): Promise<void> {
@@ -121,7 +129,7 @@ export class AuthService {
   public async login(
     input: LoginInput,
     ipAddress: string,
-  ): Promise<AuthTokens> {
+  ): Promise<LoginResult> {
     // 1. Fetch User & Identity Check
     const user = await userRepository.findByEmail(input.email);
 
@@ -145,29 +153,28 @@ export class AuthService {
       throw AppError.forbidden("Invalid Credentials");
     }
 
-    // 2. Obtain User Roles AND Permissions inside unified sweep
+    const safeUser = UserRepository.toSafeUser(user);
+
+    // 2. MFA check: If enabled, halt full session issuance and return temporary MFA token
+    if (user.mfa_enabled) {
+      const mfaToken = await tokenService.generateMfaToken(user.id);
+      return {
+        type: "MFA_REQUIRED",
+        mfaToken,
+        user: safeUser,
+      };
+    }
+
+    // 3. Obtain User Roles AND Permissions inside unified sweep
     const { roles, permissions } =
       await rbacRepository.getUserRolesAndPermissions(user.id);
 
-    // 4. Token generation block
-    // Usually MFA requirement logic halts standard token issuance here,
-    // sending temporary status demanding MFA submission. Handled based on user schema.
-    const mfaPassed = !user.mfa_enabled;
-
-    const { accessToken, refreshToken } = await tokenService.provisionTokens(
-      user,
-      roles,
-      permissions,
-      mfaPassed,
-    );
-
-    const safeUser =
-      userRepository.constructor.prototype.constructor.toSafeUser(user);
+    // 4. Provision full tokens for non-MFA users
+    const tokens = await tokenService.provisionTokens(user, roles, permissions);
 
     return {
-      accessToken,
-      refreshToken, // Clear-text token is given back strictly ONCE to the controller
-      user: safeUser,
+      type: "SUCCESS",
+      tokens,
     };
   }
 
@@ -203,12 +210,7 @@ export class AuthService {
       await rbacRepository.getUserRolesAndPermissions(storedToken.user_id);
 
     const { accessToken, refreshToken: newRawRefreshToken } =
-      await tokenService.provisionTokens(
-        user,
-        roles,
-        permissions,
-        !user.mfa_enabled,
-      );
+      await tokenService.provisionTokens(user, roles, permissions);
 
     return {
       accessToken,
@@ -296,7 +298,7 @@ export class AuthService {
     if (!user) {
       throw AppError.notFound("User not found");
     }
-    return userRepository.constructor.prototype.constructor.toSafeUser(user);
+    return UserRepository.toSafeUser(user);
   }
 }
 

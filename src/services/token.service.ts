@@ -3,6 +3,8 @@ import { refreshTokenRepository } from "../repositories/refresh-token.repository
 import { JwtUtils } from "../utils/jwt.js";
 import { CryptoUtils } from "../utils/crypto.js";
 import { config } from "../config/index.js";
+import crypto from "node:crypto";
+
 
 export interface TokenProvision {
   accessToken: string;
@@ -17,13 +19,11 @@ export class TokenService {
     user: User,
     roles: string[],
     permissions: string[],
-    mfaPassed: boolean = true,
   ): Promise<string> {
     return JwtUtils.signAccessToken({
       userId: user.id,
       roles,
       permissions,
-      mfaPassed,
       isVerified: user.is_verified,
     });
   }
@@ -50,20 +50,26 @@ export class TokenService {
   }
 
   /**
+   * Generates a temporary MFA token for the second step of authentication.
+   */
+  public async generateMfaToken(userId: string): Promise<string> {
+    const jti = crypto.randomUUID();
+    return JwtUtils.signMfaToken({
+      userId,
+      mfaRequired: true,
+      jti,
+    });
+  }
+
+  /**
    * Combined helper for fresh identity provisioning
    */
   public async provisionTokens(
     user: User,
     roles: string[],
     permissions: string[],
-    mfaPassed: boolean = true,
   ): Promise<TokenProvision> {
-    const accessToken = await this.signAccessToken(
-      user,
-      roles,
-      permissions,
-      mfaPassed,
-    );
+    const accessToken = await this.signAccessToken(user, roles, permissions);
     const { rawToken } = await this.createRefreshToken(user.id);
 
     return {

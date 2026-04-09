@@ -1,5 +1,6 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { redis } from "../db/redis.js";
+import { config } from "../config/index.js";
 
 // Constraints
 const IP_LIMIT = 10;
@@ -12,7 +13,7 @@ const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 async function checkSlidingWindow(
   key: string,
   limit: number,
-  windowMs: number
+  windowMs: number,
 ): Promise<{ allowed: boolean; remainingMs: number }> {
   const now = Date.now();
   const windowStart = now - windowMs;
@@ -20,7 +21,7 @@ async function checkSlidingWindow(
   const pipeline = redis.pipeline();
   pipeline.zremrangebyscore(key, 0, windowStart);
   pipeline.zcount(key, "-inf", "+inf");
-  
+
   const results = await pipeline.exec();
   const currentCount = results?.[1]?.[1] as number;
 
@@ -37,7 +38,11 @@ async function checkSlidingWindow(
 
   // Allowed: Insert new timestamp
   const multi = redis.multi();
-  multi.zadd(key, now, now.toString() + "-" + Math.random().toString(36).substring(7));
+  multi.zadd(
+    key,
+    now,
+    now.toString() + "-" + Math.random().toString(36).substring(7),
+  );
   multi.pexpire(key, windowMs);
   await multi.exec();
 
@@ -46,10 +51,15 @@ async function checkSlidingWindow(
 
 export async function loginRateLimiter(
   req: FastifyRequest,
-  reply: FastifyReply
+  reply: FastifyReply,
 ) {
   const ip = req.ip;
   const email = (req.body as any)?.email;
+
+  // 🛡️ SKIP IN DEVELOPMENT
+  if (config.NODE_ENV === "development") {
+    return;
+  }
 
   // Track the IP usage limit aggressively
   if (ip) {
@@ -62,7 +72,8 @@ export async function loginRateLimiter(
         success: false,
         error: {
           code: "RATE_LIMIT_EXCEEDED",
-          message: "Too many login attempts from this IP. Please try again later.",
+          message:
+            "Too many login attempts from this IP. Please try again later.",
         },
       });
     }
@@ -71,7 +82,11 @@ export async function loginRateLimiter(
   // Track the Email usage limit precisely
   if (email) {
     const emailKey = `ratelimit:login:email:${email}`;
-    const emailCheck = await checkSlidingWindow(emailKey, EMAIL_LIMIT, WINDOW_MS);
+    const emailCheck = await checkSlidingWindow(
+      emailKey,
+      EMAIL_LIMIT,
+      WINDOW_MS,
+    );
     if (!emailCheck.allowed) {
       const retrySeconds = Math.ceil(emailCheck.remainingMs / 1000);
       reply.header("Retry-After", retrySeconds.toString());
@@ -79,7 +94,8 @@ export async function loginRateLimiter(
         success: false,
         error: {
           code: "RATE_LIMIT_EXCEEDED",
-          message: "Too many login attempts for this email. Please try again later.",
+          message:
+            "Too many login attempts for this email. Please try again later.",
         },
       });
     }

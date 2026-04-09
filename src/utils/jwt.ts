@@ -1,6 +1,8 @@
 import { SignJWT, importPKCS8, importSPKI, jwtVerify, exportJWK } from "jose";
 import { readFileSync } from "node:fs";
 import { config } from "../config/index.js";
+import { AppError } from "./errors.js";
+
 
 // Read and cache keys on boot
 const rawPrivateKey = readFileSync(config.JWT_PRIVATE_KEY_PATH, "utf8");
@@ -14,9 +16,14 @@ export interface JwtPayload {
   userId: string;
   roles: string[];
   permissions: string[];
-  mfaPassed: boolean;
   isVerified: boolean;
   jti?: string;
+}
+
+export interface MfaPayload {
+  userId: string;
+  mfaRequired: true;
+  jti: string;
 }
 
 export const JwtUtils = {
@@ -47,6 +54,43 @@ export const JwtUtils = {
       algorithms: ["RS256"],
     });
     return payload as unknown as JwtPayload;
+  },
+
+  /**
+   * Signs a short-lived MFA verification token.
+   */
+  async signMfaToken(payload: MfaPayload): Promise<string> {
+    const key = await privateKeyPromise;
+    const expires = "5m"; // Strict 5 minute window for MFA
+
+    const token = await new SignJWT({ ...payload })
+      .setProtectedHeader({ alg: "RS256", kid: "nexus-auth-key-1" })
+      .setIssuedAt()
+      .setExpirationTime(expires)
+      .sign(key);
+
+    return token;
+  },
+
+  /**
+   * Verifies the MFA temporary token.
+   */
+  async verifyMfaToken(token: string): Promise<MfaPayload> {
+    const key = await publicKeyPromise;
+    try {
+      const { payload } = await jwtVerify(token, key, {
+        algorithms: ["RS256"],
+      });
+
+      if (!payload.mfaRequired) {
+        throw AppError.unauthorized("Invalid MFA session token type");
+      }
+
+      return payload as unknown as MfaPayload;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw AppError.unauthorized("MFA session has expired or is invalid");
+    }
   },
 
   /**

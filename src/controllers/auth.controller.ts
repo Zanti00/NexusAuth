@@ -68,16 +68,29 @@ export class AuthController {
     const input = LoginSchema.parse(req.body);
     const ipAddress = req.ip;
 
-    const authTokens = await authService.login(input, ipAddress);
+    const result = await authService.login(input, ipAddress);
+
+    if (result.type === "MFA_REQUIRED") {
+      return reply.status(200).send({
+        success: true,
+        data: {
+          mfaRequired: true,
+          mfaToken: result.mfaToken,
+          user: result.user,
+        },
+      });
+    }
+
+    const { tokens } = result;
 
     // 1. Set standard HttpOnly Refresh Token cookie for secure rotation
-    reply.setCookie("refresh_token", authTokens.refreshToken, {
+    reply.setCookie("refresh_token", tokens.refreshToken, {
       ...COOKIE_OPTIONS,
       maxAge: config.JWT_REFRESH_TOKEN_TTL,
     });
 
     // 2. Set HttpOnly Access Token cookie for immediate browser-based auth/SSO
-    reply.setCookie("access_token", authTokens.accessToken, {
+    reply.setCookie("access_token", tokens.accessToken, {
       ...COOKIE_OPTIONS,
       maxAge: config.JWT_ACCESS_TOKEN_TTL,
     });
@@ -85,8 +98,8 @@ export class AuthController {
     return reply.status(200).send({
       success: true,
       data: {
-        accessToken: authTokens.accessToken,
-        user: authTokens.user,
+        accessToken: tokens.accessToken,
+        user: tokens.user,
       },
     });
   }
