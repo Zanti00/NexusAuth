@@ -28,7 +28,7 @@ export class MfaController {
 
     // The user identity is securely pulled from stateless JWT mapped payload
     const { userId } = req.user;
-    
+
     const result = await mfaService.enroll(userId);
 
     return reply.status(200).send({
@@ -44,14 +44,23 @@ export class MfaController {
     if (!req.user) throw AppError.unauthorized("Authentication required");
     const input = VerifyMfaSchema.parse(req.body);
 
-    const { backupCodes } = await mfaService.verify(req.user.userId, input.token);
+    const { backupCodes } = await mfaService.verify(
+      req.user.userId,
+      input.token,
+    );
 
     // 2. Provision new fully authenticated tokens
     const user = await userRepository.findById(req.user.userId);
     if (!user) throw AppError.unauthorized("User not found");
 
-    const { roles, permissions } = await rbacRepository.getUserRolesAndPermissions(user.id);
-    const authTokens = await tokenService.provisionTokens(user, roles, permissions, true);
+    const { roles, permissions } =
+      await rbacRepository.getUserRolesAndPermissions(user.id);
+    const authTokens = await tokenService.provisionTokens(
+      user,
+      roles,
+      permissions,
+      true,
+    );
 
     // 3. Set standard HttpOnly cookies with new rotating tokens
     reply.setCookie("refresh_token", authTokens.refreshToken, {
@@ -84,7 +93,7 @@ export class MfaController {
 
     return reply.status(200).send({
       success: true,
-      message: "MFA disabled securely"
+      message: "MFA disabled securely",
     });
   }
 

@@ -17,7 +17,7 @@ export class TokenService {
     user: User,
     roles: string[],
     permissions: string[],
-    mfaPassed: boolean = true
+    mfaPassed: boolean = true,
   ): Promise<string> {
     return JwtUtils.signAccessToken({
       userId: user.id,
@@ -31,10 +31,14 @@ export class TokenService {
   /**
    * Generates and persists a new rotating refresh token
    */
-  public async createRefreshToken(userId: string): Promise<{ rawToken: string; expiresAt: Date }> {
+  public async createRefreshToken(
+    userId: string,
+  ): Promise<{ rawToken: string; expiresAt: Date }> {
     const rawToken = CryptoUtils.generateRefreshToken();
     const tokenHash = CryptoUtils.hashRefreshToken(rawToken);
-    const expiresAt = new Date(Date.now() + config.JWT_REFRESH_TOKEN_TTL * 1000);
+    const expiresAt = new Date(
+      Date.now() + config.JWT_REFRESH_TOKEN_TTL * 1000,
+    );
 
     await refreshTokenRepository.create({
       user_id: userId,
@@ -52,9 +56,14 @@ export class TokenService {
     user: User,
     roles: string[],
     permissions: string[],
-    mfaPassed: boolean = true
+    mfaPassed: boolean = true,
   ): Promise<TokenProvision> {
-    const accessToken = await this.signAccessToken(user, roles, permissions, mfaPassed);
+    const accessToken = await this.signAccessToken(
+      user,
+      roles,
+      permissions,
+      mfaPassed,
+    );
     const { rawToken } = await this.createRefreshToken(user.id);
 
     return {
