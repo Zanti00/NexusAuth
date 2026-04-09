@@ -165,7 +165,7 @@ export class AuthController {
 
     return reply.status(200).send({
       success: true,
-      message: "If the email exists, a reset link has been sent.",
+      message: "If that address is registered, a reset link has been sent.",
     });
   }
 

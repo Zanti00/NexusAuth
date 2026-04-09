@@ -3,6 +3,7 @@ import { authController } from "../controllers/auth.controller.js";
 import { googleAuthController } from "../controllers/google-auth.controller.js";
 import { authMiddleware } from "../middleware/auth.middleware.js";
 import { loginRateLimiter } from "../middleware/rate-limit.middleware.js";
+import { forgotPasswordLimiter } from "../middleware/forgot-password-limiter.middleware.js";
 
 export async function authRoutes(app: FastifyInstance) {
   // Public Identity / Token operations
@@ -16,7 +17,11 @@ export async function authRoutes(app: FastifyInstance) {
     authController.login.bind(authController)
   );
 
-  app.post("/forgot-password", authController.forgotPassword.bind(authController));
+  app.post(
+    "/forgot-password",
+    { preHandler: forgotPasswordLimiter },
+    authController.forgotPassword.bind(authController)
+  );
   app.post("/reset-password", authController.resetPassword.bind(authController));
   
   app.post("/refresh", authController.refresh.bind(authController));
