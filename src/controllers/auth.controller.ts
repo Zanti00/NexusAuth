@@ -1,11 +1,11 @@
 import { FastifyRequest, FastifyReply } from "fastify";
+import { authService } from "../services/auth.service.js";
 import {
-  authService,
   RegisterSchema,
   LoginSchema,
   ForgotPasswordSchema,
   ResetPasswordSchema,
-} from "../services/auth.service.js";
+} from "../schemas/auth.schema.js";
 import { config } from "../config/index.js";
 import { AppError } from "../utils/errors.js";
 import { tokenUtils } from "../utils/token.js";

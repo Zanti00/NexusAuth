@@ -16,43 +16,24 @@ import { config } from "../config/index.js";
 import { redis } from "../db/redis.js";
 import crypto from "node:crypto";
 
-// For Zod inputs
-import { z } from "zod";
 import { tokenUtils } from "../utils/token.js";
 import { EmailProducer } from "../queues/mail.queue.js";
-
-export const RegisterSchema = z.object({
-  email: z.string().email(),
-  username: z
-    .string()
-    .min(3)
-    .max(32)
-    .regex(/^[a-zA-Z0-9._-]+$/, "Invalid username format"),
-  password: z.string().min(8).max(128),
-});
-
-export const LoginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(8).max(128),
-});
-
-export const ForgotPasswordSchema = z.object({
-  email: z.string().email(),
-});
-
-export const ResetPasswordSchema = z.object({
-  token: z.string().min(1),
-  password: z.string().min(8).max(128),
-});
-
-export type RegisterInput = z.infer<typeof RegisterSchema>;
-export type LoginInput = z.infer<typeof LoginSchema>;
-export type ForgotPasswordInput = z.infer<typeof ForgotPasswordSchema>;
-export type ResetPasswordInput = z.infer<typeof ResetPasswordSchema>;
+import {
+  RegisterInput,
+  LoginInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
+} from "../schemas/auth.schema.js";
 
 export interface LoginMfaRequired {
   type: "MFA_REQUIRED";
   mfaToken: string;
+  user: SafeUser;
+}
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
   user: SafeUser;
 }
 
@@ -174,7 +155,11 @@ export class AuthService {
 
     return {
       type: "SUCCESS",
-      tokens,
+      tokens: {
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        user: safeUser,
+      },
     };
   }
 
