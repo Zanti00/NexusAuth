@@ -8,8 +8,8 @@ const schema = z.object({
   REDIS_URL: z.string(),
   JWT_PRIVATE_KEY_PATH: z.string(),
   JWT_PUBLIC_KEY_PATH: z.string(),
-  JWT_ACCESS_TOKEN_TTL: z.coerce.number().default(900),
-  JWT_REFRESH_TOKEN_TTL: z.coerce.number().default(604800),
+  JWT_ACCESS_TOKEN_TTL: z.coerce.number().default(900), // 15 minutes
+  JWT_REFRESH_TOKEN_TTL: z.coerce.number().default(604800), // 7 days (10,080 minutes)
   MFA_ENCRYPTION_KEY: z.string().min(32),
   RATE_LIMIT_LOGIN_MAX: z.coerce.number().default(10),
   RATE_LIMIT_LOGIN_WINDOW_MS: z.coerce.number().default(900000),

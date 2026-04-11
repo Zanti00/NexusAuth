@@ -82,7 +82,6 @@ export class AuthController {
     }
 
     const { tokens } = result;
-
     // 1. Set standard HttpOnly Refresh Token cookie for secure rotation
     reply.setCookie("refresh_token", tokens.refreshToken, {
       ...COOKIE_OPTIONS,
