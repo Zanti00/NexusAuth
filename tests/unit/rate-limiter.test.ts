@@ -1,6 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { loginRateLimiter } from "../../src/middleware/rate-limit.middleware.js";
+import { loginRateLimiter } from "../../src/middleware/login-limiter.middleware.js";
 import { redis } from "../../src/db/redis.js";
+import { RateLimiter } from "../../src/utils/rate-limiter.js";
+
+// Mock RateLimiter utility
+vi.mock("../../src/utils/rate-limiter.js", () => ({
+  RateLimiter: {
+    getStatus: vi.fn(),
+    addIncrement: vi.fn(),
+  },
+}));
 
 describe("loginRateLimiter", () => {
   beforeEach(() => {
@@ -20,13 +29,8 @@ describe("loginRateLimiter", () => {
     return reply;
   };
 
-  it("should allow request mapping flawlessly if sliding count is strictly under thresholds explicitly", async () => {
-    // Current count returning 1 representing initial states inherently
-    vi.mocked(redis.pipeline).mockReturnValue({
-      zremrangebyscore: vi.fn(),
-      zcount: vi.fn(),
-      exec: vi.fn().mockResolvedValue([[null, 1], [null, 9]]),
-    } as any);
+  it("should allow request if IP is under the limit", async () => {
+    vi.mocked(RateLimiter.getStatus).mockResolvedValue({ allowed: true, retryAfter: 0 });
 
     const req = mockFastifyReq("127.0.0.1", "test@test.com");
     const reply = mockFastifyReply();
@@ -34,19 +38,11 @@ describe("loginRateLimiter", () => {
     await loginRateLimiter(req, reply);
 
     expect(reply.status).not.toHaveBeenCalled();
-    expect(redis.multi).toHaveBeenCalled(); // Should push new timestamps structurally
+    expect(RateLimiter.addIncrement).toHaveBeenCalled();
   });
 
-  it("should rigidly throw 429 when max IP limits are physically exceeded returning Retry-After headers", async () => {
-    // Fake the zcount explicitly to 10
-    vi.mocked(redis.pipeline).mockReturnValue({
-      zremrangebyscore: vi.fn(),
-      zcount: vi.fn(),
-      exec: vi.fn().mockResolvedValue([[null, 1], [null, 10]]),
-    } as any);
-
-    // Mock zrange retrieving oldest timestamp exactly
-    vi.mocked(redis.zrange).mockResolvedValue([ "ts", Date.now().toString() ] as any);
+  it("should return 429 when IP limit is exceeded", async () => {
+    vi.mocked(RateLimiter.getStatus).mockResolvedValue({ allowed: false, retryAfter: 60 });
 
     const req = mockFastifyReq("127.0.0.1");
     const reply = mockFastifyReply();
@@ -54,34 +50,26 @@ describe("loginRateLimiter", () => {
     await loginRateLimiter(req, reply);
 
     expect(reply.status).toHaveBeenCalledWith(429);
-    expect(reply.header).toHaveBeenCalledWith("Retry-After", expect.any(String));
+    expect(reply.header).toHaveBeenCalledWith("Retry-After", "60");
+    expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({
+      error: expect.objectContaining({
+        code: "RATE_LIMIT_EXCEEDED",
+        message: expect.stringContaining("IP"),
+      }),
+    }));
   });
 
-  it("should similarly restrict Email brute forcing even rotating IPs logically limiting vectors", async () => {
-    // Pipeline is naturally called twice since IP and Email are physically checked explicitly sequentially
-    // Let's pass the IP check natively but fail Email
-    vi.mocked(redis.pipeline)
-      .mockReturnValueOnce({
-        zremrangebyscore: vi.fn(),
-        zcount: vi.fn(),
-        exec: vi.fn().mockResolvedValue([[null, 1], [null, 0]]), // IP passes
-      } as any)
-      .mockReturnValueOnce({
-        zremrangebyscore: vi.fn(),
-        zcount: vi.fn(),
-        exec: vi.fn().mockResolvedValue([[null, 1], [null, 5]]), // Email fails structurally
-      } as any);
-
-    vi.mocked(redis.zrange).mockResolvedValue([ "ts", Date.now().toString() ] as any);
+  it("should NOT handle Email rate limiting (now handled in AuthService)", async () => {
+    // We only expect one call to RateLimiter.getStatus (for IP)
+    vi.mocked(RateLimiter.getStatus).mockResolvedValue({ allowed: true, retryAfter: 0 });
 
     const req = mockFastifyReq("127.0.0.1", "victim@test.com");
     const reply = mockFastifyReply();
 
     await loginRateLimiter(req, reply);
 
-    expect(reply.status).toHaveBeenCalledWith(429);
-    expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({
-      error: expect.objectContaining({ message: expect.stringContaining("email") })
-    }));
+    // Verify it only checked IP (1 call)
+    expect(RateLimiter.getStatus).toHaveBeenCalledTimes(1);
+    expect(RateLimiter.getStatus).toHaveBeenCalledWith(expect.stringContaining("ip"), expect.any(Object));
   });
 });

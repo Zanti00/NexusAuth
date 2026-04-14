@@ -4,7 +4,7 @@ import { config } from "../config/index.js";
 interface EmailJobPayload {
   to: string;
   token: string;
-  type: "verification" | "reset-password";
+  type: "verification" | "reset-password" | "security-alert";
 }
 
 export const emailQueue = new Queue("email-queue", {
@@ -25,6 +25,14 @@ export class EmailProducer {
       to,
       token,
       type: "reset-password",
+    });
+  }
+
+  static async addSecurityAlertEmail(to: string) {
+    await emailQueue.add("send-security-alert", {
+      to,
+      token: "", // No token needed for generic alert
+      type: "security-alert",
     });
   }
 }

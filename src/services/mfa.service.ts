@@ -53,7 +53,6 @@ export class MfaService {
       label: user.email,
       secret,
     });
-    console.log(`[MFA DEBUG] Enrollment URI: ${otpauth}`);
 
     // Return the visual mapping URI and the 1x viewable codes natively
     const qrCodeUrl = await qrcode.toDataURL(otpauth);
@@ -90,12 +89,6 @@ export class MfaService {
     });
 
     const isTotpValid = result.valid;
-
-    // Server-side logging for debug visibility
-    console.log(`[MFA DEBUG] Server Time: ${new Date().toISOString()}`);
-    console.log(
-      `[MFA DEBUG] User: ${userId} | Token: ${token} | TOTP Valid: ${isTotpValid}`,
-    );
 
     // Check Backup Rules if standard fails
     if (!isTotpValid) {

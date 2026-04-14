@@ -14,6 +14,9 @@ const worker = new Worker("email-queue", async (job: Job) => {
     } else if (job.data.type === 'reset-password') {
         const { to, token } = job.data;
         await emailService.sendPasswordResetEmail(to, token);
+    } else if (job.data.type === 'security-alert') {
+        const { to } = job.data;
+        await emailService.sendSecurityAlertEmail(to);
     }
 }, {
     connection,

@@ -39,7 +39,7 @@ export class GoogleAuthService {
 
     // 3. Provision tokens (converged logic)
     // MFA is considered bypassed for OAuth flow unless specifically required later.
-    const tokens = await tokenService.provisionTokens(user, roles, permissions, true);
+    const tokens = await tokenService.provisionTokens(user, roles, permissions);
 
     const safeUser = userRepository.constructor.prototype.constructor.toSafeUser(user);
 

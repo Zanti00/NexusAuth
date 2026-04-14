@@ -38,6 +38,16 @@ export class EmailService {
     });
   }
 
+  async sendSecurityAlertEmail(to: string) {
+    await transporter.sendMail({
+      from: config.SMTP_FROM,
+      to,
+      subject: "Security Alert: Multiple password reset attempts",
+      text: `Hello, we noticed multiple password reset attempts for your account. To protect your security, we have temporarily limited further requests. If this was you, please wait a while before trying again. If this wasn't you, no action is needed as your account remains secure.`,
+      html: this.getSecurityAlertTemplate(),
+    });
+  }
+
   private getVerificationTemplate(url: string) {
     return `
     <div style="font-family: sans-serif; background-color: #f4f4f7; padding: 50px 20px;">
@@ -74,6 +84,33 @@ export class EmailService {
         </div>
         <p style="color: #999; font-size: 14px; margin-top: 30px;">
           If you didn't request this, you can safely ignore this email.
+        </p>
+      </div>
+    </div>
+  `;
+  }
+
+  private getSecurityAlertTemplate() {
+    return `
+    <div style="font-family: sans-serif; background-color: #f4f4f7; padding: 50px 20px;">
+      <div style="max-width: 500px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; padding: 40px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); border-top: 4px solid #dc3545;">
+        <h1 style="color: #d93025; font-size: 24px; margin-bottom: 20px;">Security Alert</h1>
+        <p style="color: #333; font-weight: bold; font-size: 16px; margin-bottom: 15px;">
+          Multiple password reset attempts detected.
+        </p>
+        <p style="color: #555; font-size: 16px; line-height: 1.5; margin-bottom: 25px;">
+          We noticed several attempts to reset the password for your account in a short period. To keep your account safe, we have temporarily blocked further reset requests for your email address.
+        </p>
+        <div style="background-color: #fff3f3; border-left: 4px solid #d93025; padding: 15px; margin-bottom: 25px;">
+          <p style="color: #721c24; font-size: 14px; margin: 0;">
+            <strong>If this was you:</strong> Please wait at least one hour before attempting another password reset.
+          </p>
+          <p style="color: #721c24; font-size: 14px; margin: 10px 0 0 0;">
+            <strong>If this wasn't you:</strong> You don't need to do anything. Your account remains secure, and we've already blocked the suspicious activity.
+          </p>
+        </div>
+        <p style="color: #999; font-size: 14px;">
+          This is an automated security notification.
         </p>
       </div>
     </div>

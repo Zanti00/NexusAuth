@@ -8,10 +8,10 @@ import { refreshTokenRepository } from "../repositories/refresh-token.repository
 import { tokenService } from "./token.service.js";
 import { rbacRepository } from "../repositories/rbac.repository.js";
 import { passwordResetRepository } from "../repositories/password-reset.repository.js";
-import { rateLimiterService } from "./rate-limiter.service.js";
 import { CryptoUtils } from "../utils/crypto.js";
 import { JwtUtils } from "../utils/jwt.js";
 import { AppError } from "../utils/errors.js";
+import { RateLimiter } from "../utils/rate-limiter.js";
 import { config } from "../config/index.js";
 import { redis } from "../db/redis.js";
 import crypto from "node:crypto";
@@ -24,6 +24,16 @@ import {
   ForgotPasswordInput,
   ResetPasswordInput,
 } from "../schemas/auth.schema.js";
+
+const EMAIL_CONFIG = {
+  limit: 3,
+  windowMs: 60 * 60 * 1000, // 60 minutes
+};
+
+const LOGIN_EMAIL_CONFIG = {
+  limit: 5,
+  windowMs: 15 * 60 * 1000, // 15 minutes
+};
 
 export interface LoginMfaRequired {
   type: "MFA_REQUIRED";
@@ -111,8 +121,45 @@ export class AuthService {
     input: LoginInput,
     ipAddress: string,
   ): Promise<LoginResult> {
-    // 1. Fetch User & Identity Check
-    const user = await userRepository.findByEmail(input.email);
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const emailKey = `rl:login:email:${normalizedEmail}`;
+
+    // 1. Check Rate Limit Status (Dry Run)
+    const emailStatus = await RateLimiter.getStatus(
+      emailKey,
+      LOGIN_EMAIL_CONFIG,
+    );
+
+    if (!emailStatus.allowed) {
+      // Security Notification: If user exists, send security alert email
+      const user = await userRepository.findByEmail(normalizedEmail);
+      if (user) {
+        const alertLockKey = `rl:login:alert:sent:${normalizedEmail}`;
+        const alreadyNotified = await redis.get(alertLockKey);
+
+        if (!alreadyNotified) {
+          await EmailProducer.addSecurityAlertEmail(user.email);
+          await redis.set(
+            alertLockKey,
+            "1",
+            "EX",
+            Math.ceil(LOGIN_EMAIL_CONFIG.windowMs / 1000),
+          );
+        }
+      }
+
+      // Mitigate timing attack and keep it stealthy
+      await CryptoUtils.hashPassword(input.password);
+      throw AppError.forbidden("Invalid Credentials");
+    }
+
+    // 2. Increment Rate Limit Counter
+    const multi = redis.multi();
+    RateLimiter.addIncrement(emailKey, LOGIN_EMAIL_CONFIG.windowMs, multi);
+    await multi.exec();
+
+    // 3. Fetch User & Identity Check
+    const user = await userRepository.findByEmail(normalizedEmail);
 
     // Mitigate timing attacks by always attempting a bcrypt hash compare regardless
     let matched = false;
@@ -230,13 +277,48 @@ export class AuthService {
 
   /**
    * Generates a password reset token and queues an email if the user exists.
-   * Generic response is returned to prevent email enumeration.
+   * Uses a two-layer security approach:
+   * 1. Stealth 200 response to prevent email enumeration.
+   * 2. Security Alert emails sent to legitimate users if they hit the rate limit.
    */
   public async forgotPassword(input: ForgotPasswordInput): Promise<void> {
-    const user = await userRepository.findByEmail(input.email);
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const emailKey = `rl:fp:email:${normalizedEmail}`;
+
+    // 1. Check Rate Limit Status (Dry Run)
+    const emailStatus = await RateLimiter.getStatus(emailKey, EMAIL_CONFIG);
+
+    if (!emailStatus.allowed) {
+      // Limit reached: Check if user exists to send a security alert
+      const user = await userRepository.findByEmail(normalizedEmail);
+      if (user) {
+        // Prevent alert spamming via a dedicated throttle key
+        const alertLockKey = `rl:fp:alert:sent:${normalizedEmail}`;
+        const alreadyNotified = await redis.get(alertLockKey);
+
+        if (!alreadyNotified) {
+          await EmailProducer.addSecurityAlertEmail(user.email);
+          // Set alert throttle to expire at the same time as the rate limit window
+          await redis.set(
+            alertLockKey,
+            "1",
+            "EX",
+            Math.ceil(EMAIL_CONFIG.windowMs / 1000),
+          );
+        }
+      }
+      return; // Early return (Stealth 200)
+    }
+
+    // 2. Increment Rate Limit Counter
+    const multi = redis.multi();
+    RateLimiter.addIncrement(emailKey, EMAIL_CONFIG.windowMs, multi);
+    await multi.exec();
+
+    // 3. Normal logic: Process reset if user exists
+    const user = await userRepository.findByEmail(normalizedEmail);
     if (!user) {
-      // Return early to prevent enumeration, but do nothing (pretend it's sent)
-      return;
+      return; // Stealth 200
     }
 
     const rawToken = CryptoUtils.generateRandomToken(32);

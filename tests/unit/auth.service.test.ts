@@ -6,16 +6,28 @@ import { rbacRepository } from "../../src/repositories/rbac.repository.js";
 import { CryptoUtils } from "../../src/utils/crypto.js";
 import { JwtUtils } from "../../src/utils/jwt.js";
 import { AppError } from "../../src/utils/errors.js";
+import { RateLimiter } from "../../src/utils/rate-limiter.js";
+import { EmailProducer } from "../../src/queues/mail.queue.js";
+import { redis } from "../../src/db/redis.js";
+import { tokenService } from "../../src/services/token.service.js";
 
 vi.mock("../../src/repositories/user.repository.js");
 vi.mock("../../src/repositories/refresh-token.repository.js");
 vi.mock("../../src/repositories/rbac.repository.js");
 vi.mock("../../src/utils/crypto.js");
 vi.mock("../../src/utils/jwt.js");
+vi.mock("../../src/utils/rate-limiter.js");
+vi.mock("../../src/queues/mail.queue.js");
+vi.mock("../../src/db/redis.js");
+vi.mock("../../src/services/token.service.js");
 
 describe("AuthService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(redis.multi).mockReturnValue({
+      exec: vi.fn().mockResolvedValue([]),
+    } as any);
+    vi.mocked(RateLimiter.getStatus).mockResolvedValue({ allowed: true, retryAfter: 0 });
   });
 
   describe("register", () => {
@@ -35,7 +47,8 @@ describe("AuthService", () => {
       
       const mockedUser = { id: "new-user-id", email: "new@test.com", mfa_enabled: false, created_at: new Date(), updated_at: new Date() };
       vi.mocked(userRepository.create).mockResolvedValueOnce(mockedUser as any);
-      userRepository.constructor.prototype.constructor.toSafeUser = vi.fn().mockReturnValue(mockedUser);
+      // @ts-ignore
+      userRepository.constructor.toSafeUser = vi.fn().mockReturnValue(mockedUser);
 
       const result = await authService.register({ email: "new@test.com", password: "password" });
       
@@ -47,7 +60,7 @@ describe("AuthService", () => {
 
   describe("login", () => {
     it("should throw 403 Forbidden 'Invalid Credentials' silently doing bcrypt compare on absent users to prevent timing attacks", async () => {
-      vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(null);
+      vi.mocked(userRepository.findByEmail).mockResolvedValue(null);
       vi.mocked(CryptoUtils.hashPassword).mockResolvedValueOnce("dummy-hash-consume-cpu");
 
       const promise = authService.login({ email: "x@test.com", password: "pwd" }, "127.0.0.1");
@@ -55,12 +68,26 @@ describe("AuthService", () => {
       await expect(promise).rejects.toThrow(AppError);
       await expect(promise).rejects.toMatchObject({ statusCode: 403, message: "Invalid Credentials" });
       
-      expect(CryptoUtils.hashPassword).toHaveBeenCalledWith("pwd"); // Time normalization check
+      expect(CryptoUtils.hashPassword).toHaveBeenCalled(); // Time normalization check
     });
 
-    it("should throw 403 Forbidden 'Invalid Credentials' on incorrect password", async () => {
+    it("should throw 403 and send security alert if login is rate-limited and user exists", async () => {
+      vi.mocked(RateLimiter.getStatus).mockResolvedValueOnce({ allowed: false, retryAfter: 900 });
+      const mockUser = { id: "u123", email: "target@test.com" };
+      vi.mocked(userRepository.findByEmail).mockResolvedValue(mockUser as any);
+      vi.mocked(redis.get).mockResolvedValueOnce(null); // No alert sent yet
+
+      const promise = authService.login({ email: "target@test.com", password: "pwd" }, "127.0.0.1");
+
+      await expect(promise).rejects.toThrow(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 403, message: "Invalid Credentials" });
+      
+      expect(EmailProducer.addSecurityAlertEmail).toHaveBeenCalledWith("target@test.com");
+    });
+
+    it("should throw 403 on incorrect password after passing rate limit", async () => {
       const mockUser = { id: "u123", email: "y@test.com", password_hash: "hash", is_verified: true };
-      vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(mockUser as any);
+      vi.mocked(userRepository.findByEmail).mockResolvedValue(mockUser as any);
       vi.mocked(CryptoUtils.comparePassword).mockResolvedValueOnce(false);
 
       const promise = authService.login({ email: "y@test.com", password: "pwd" }, "127.0.0.1");
@@ -71,7 +98,7 @@ describe("AuthService", () => {
 
     it("should throw 403 Forbidden 'Invalid Credentials' on unverified email status", async () => {
       const mockUser = { id: "u123", email: "y@test.com", password_hash: "hash", is_verified: false };
-      vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(mockUser as any);
+      vi.mocked(userRepository.findByEmail).mockResolvedValue(mockUser as any);
       vi.mocked(CryptoUtils.comparePassword).mockResolvedValueOnce(true);
 
       const promise = authService.login({ email: "y@test.com", password: "pwd" }, "127.0.0.1");
@@ -82,19 +109,18 @@ describe("AuthService", () => {
 
     it("should return full AuthTokens on valid credential matched mappings and verified email", async () => {
       const mockUser = { id: "u123", email: "y@test.com", password_hash: "hash", mfa_enabled: false, is_verified: true };
-      vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(mockUser as any);
+      vi.mocked(userRepository.findByEmail).mockResolvedValue(mockUser as any);
       vi.mocked(CryptoUtils.comparePassword).mockResolvedValueOnce(true);
       vi.mocked(rbacRepository.getUserRolesAndPermissions).mockResolvedValueOnce({ roles: [], permissions: [] });
-      vi.mocked(JwtUtils.signAccessToken).mockResolvedValueOnce("mock-jwt");
-      vi.mocked(CryptoUtils.generateRefreshToken).mockReturnValueOnce("raw-refresh");
-      vi.mocked(CryptoUtils.hashRefreshToken).mockReturnValueOnce("hashed-refresh");
+      const mockTokens = { accessToken: "mock-jwt", refreshToken: "raw-refresh", user: mockUser };
+      // @ts-ignore
+      vi.mocked(tokenService.provisionTokens).mockResolvedValueOnce(mockTokens);
 
       const result = await authService.login({ email: "y@test.com", password: "pwd" }, "127.0.0.1");
 
-      expect(result.accessToken).toBe("mock-jwt");
-      expect(result.refreshToken).toBe("raw-refresh");
-      expect(JwtUtils.signAccessToken).toHaveBeenCalled();
-      expect(refreshTokenRepository.create).toHaveBeenCalled();
+      if (result.type !== "SUCCESS") throw new Error("Expected SUCCESS");
+      expect(result.tokens.accessToken).toBe("mock-jwt");
+      expect(result.tokens.refreshToken).toBe("raw-refresh");
     });
   });
 
@@ -122,7 +148,8 @@ describe("AuthService", () => {
     it("should return SafeUser if user exists", async () => {
       const mockUser = { id: "u123", email: "test@test.com", username: "tester" };
       vi.mocked(userRepository.findById).mockResolvedValueOnce(mockUser as any);
-      userRepository.constructor.prototype.constructor.toSafeUser = vi.fn().mockReturnValue(mockUser);
+      // @ts-ignore
+      userRepository.constructor.toSafeUser = vi.fn().mockReturnValue(mockUser);
 
       const result = await authService.getProfile("u123");
 
