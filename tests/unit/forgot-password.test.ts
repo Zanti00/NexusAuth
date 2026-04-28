@@ -19,11 +19,13 @@ describe("AuthService - Forgot/Reset Password", () => {
   });
 
   describe("forgotPassword", () => {
-    it("should return silently if user not found (enum protection)", async () => {
+    it("should throw 404 Not Found if user not found", async () => {
       vi.mocked(userRepository.findByEmail).mockResolvedValueOnce(null);
 
-      await authService.forgotPassword({ email: "nonexistent@test.com" });
+      const promise = authService.forgotPassword({ email: "nonexistent@test.com" });
 
+      await expect(promise).rejects.toThrow(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 404, message: "No account found with that email address" });
       expect(passwordResetRepository.create).not.toHaveBeenCalled();
       expect(EmailProducer.addPasswordResetEmail).not.toHaveBeenCalled();
     });

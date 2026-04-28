@@ -32,7 +32,11 @@ export async function buildApp() {
       const newHost = host.replace("localhost", "127.0.0.1");
       const protocol = req.protocol || "http";
       const newUrl = `${protocol}://${newHost}${req.url}`;
-      return reply.redirect(newUrl, 301);
+      req.log.debug(
+        { originalHost: host, targetUrl: newUrl },
+        "Redirecting localhost to 127.0.0.1 for session consistency",
+      );
+      return reply.redirect(newUrl, 307);
     }
   });
 

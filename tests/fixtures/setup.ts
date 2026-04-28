@@ -26,8 +26,9 @@ vi.mock("../../src/db/redis.js", () => {
       pexpire: vi.fn(),
       pipeline: vi.fn().mockReturnValue({
         zremrangebyscore: vi.fn(),
-        zcount: vi.fn(),
-        exec: vi.fn().mockResolvedValue([[null, 1], [null, 0]]),
+        zcard: vi.fn(),
+        zrange: vi.fn(),
+        exec: vi.fn().mockResolvedValue([[null, 1], [null, 0], [null, []]]),
       }),
       multi: vi.fn().mockReturnValue({
         zadd: vi.fn(),

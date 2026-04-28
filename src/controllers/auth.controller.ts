@@ -9,6 +9,7 @@ import {
 import { config } from "../config/index.js";
 import { AppError } from "../utils/errors.js";
 import { tokenUtils } from "../utils/token.js";
+import crypto from "node:crypto";
 
 // Options configured for securely appending rotation and standard auth cookies
 const COOKIE_OPTIONS = {
@@ -24,12 +25,42 @@ export class AuthController {
    */
   public async register(req: FastifyRequest, reply: FastifyReply) {
     const input = RegisterSchema.parse(req.body);
-    const user = await authService.register(input);
+    
+    try {
+      const user = await authService.register(input);
 
-    return reply.status(201).send({
-      success: true,
-      data: { user },
-    });
+      return reply.status(201).send({
+        success: true,
+        data: { user },
+      });
+    } catch (error) {
+      // Clean Stealth: If registration fails due to duplicate email/username, return fake success
+      if (error instanceof AppError && error.statusCode === 409) {
+        req.log.info(`[STEALTH AUDIT] Registration conflict for ${input.email} / ${input.username}: ${error.message}`);
+        
+        if (config.NODE_ENV === "development") {
+          reply.header("X-Debug-Original-Status", "409");
+          reply.header("X-Debug-Original-Message", error.message);
+        }
+
+        return reply.status(201).send({
+          success: true,
+          data: {
+            user: {
+              id: crypto.randomUUID(),
+              email: input.email,
+              username: input.username,
+              google_id: null,
+              mfa_enabled: false,
+              is_verified: false,
+              created_at: new Date(),
+              updated_at: new Date(),
+            },
+          },
+        });
+      }
+      throw error;
+    }
   }
 
   public async verify(req: FastifyRequest, reply: FastifyReply) {
@@ -173,11 +204,31 @@ export class AuthController {
    */
   public async forgotPassword(req: FastifyRequest, reply: FastifyReply) {
     const input = ForgotPasswordSchema.parse(req.body);
-    await authService.forgotPassword(input);
+    const GENERIC_MSG = "If that address is registered, a reset link has been sent.";
+
+    try {
+      await authService.forgotPassword(input);
+    } catch (error) {
+      // Clean Stealth: If email is not found, return fake success to prevent enumeration
+      if (error instanceof AppError && error.statusCode === 404) {
+        req.log.info(`[STEALTH AUDIT] Forgot password attempt for non-existent email: ${input.email}`);
+        
+        if (config.NODE_ENV === "development") {
+          reply.header("X-Debug-Original-Status", "404");
+          reply.header("X-Debug-Original-Message", error.message);
+        }
+
+        return reply.status(200).send({
+          success: true,
+          message: GENERIC_MSG,
+        });
+      }
+      throw error;
+    }
 
     return reply.status(200).send({
       success: true,
-      message: "If that address is registered, a reset link has been sent.",
+      message: GENERIC_MSG,
     });
   }
 

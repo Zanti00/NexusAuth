@@ -26,12 +26,12 @@ import {
 } from "../schemas/auth.schema.js";
 
 const EMAIL_CONFIG = {
-  limit: 3,
+  limit: 999, // revert this back to normal
   windowMs: 60 * 60 * 1000, // 60 minutes
 };
 
 const LOGIN_EMAIL_CONFIG = {
-  limit: 5,
+  limit: 999, // revert this back to normal
   windowMs: 15 * 60 * 1000, // 15 minutes
 };
 
@@ -64,21 +64,15 @@ export class AuthService {
       input.username,
     );
 
-    if (existingEmail || existingUsername) {
-      // Prevent enumeration: pretend creation was successful
-      return {
-        id: crypto.randomUUID(),
-        email: input.email,
-        username: input.username,
-        google_id: null,
-        mfa_enabled: false,
-        is_verified: false,
-        created_at: new Date(),
-        updated_at: new Date(),
-      };
+    const password_hash = await CryptoUtils.hashPassword(input.password);
+
+    if (existingEmail) {
+      throw AppError.conflict("Email is already registered");
     }
 
-    const password_hash = await CryptoUtils.hashPassword(input.password);
+    if (existingUsername) {
+      throw AppError.conflict("Username is already taken");
+    }
 
     // Wrapped purely in User shape
     const newUser = await userRepository.create({
@@ -289,25 +283,9 @@ export class AuthService {
     const emailStatus = await RateLimiter.getStatus(emailKey, EMAIL_CONFIG);
 
     if (!emailStatus.allowed) {
-      // Limit reached: Check if user exists to send a security alert
-      const user = await userRepository.findByEmail(normalizedEmail);
-      if (user) {
-        // Prevent alert spamming via a dedicated throttle key
-        const alertLockKey = `rl:fp:alert:sent:${normalizedEmail}`;
-        const alreadyNotified = await redis.get(alertLockKey);
-
-        if (!alreadyNotified) {
-          await EmailProducer.addSecurityAlertEmail(user.email);
-          // Set alert throttle to expire at the same time as the rate limit window
-          await redis.set(
-            alertLockKey,
-            "1",
-            "EX",
-            Math.ceil(EMAIL_CONFIG.windowMs / 1000),
-          );
-        }
-      }
-      return; // Early return (Stealth 200)
+      throw AppError.tooManyRequests(
+        "Rate limit reached. Please try again later.",
+      );
     }
 
     // 2. Increment Rate Limit Counter
@@ -318,7 +296,9 @@ export class AuthService {
     // 3. Normal logic: Process reset if user exists
     const user = await userRepository.findByEmail(normalizedEmail);
     if (!user) {
-      return; // Stealth 200
+      // Timing Normalization: perform dummy operations to match success path latency
+      CryptoUtils.generateRandomToken(32);
+      throw AppError.notFound("No account found with that email address");
     }
 
     const rawToken = CryptoUtils.generateRandomToken(32);

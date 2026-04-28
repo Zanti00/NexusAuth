@@ -31,13 +31,13 @@ describe("AuthService", () => {
   });
 
   describe("register", () => {
-    it("should return fake UUID pretending success if email already exists", async () => {
+    it("should throw 409 Conflict if email already exists", async () => {
       vi.mocked(userRepository.findByEmail).mockResolvedValueOnce({ id: "123", email: "test@test.com" } as any);
       
-      const result = await authService.register({ email: "test@test.com", password: "password" });
+      const promise = authService.register({ email: "test@test.com", password: "password", username: "testuser" });
       
-      expect(result.id).toBeDefined();
-      expect(result.id).not.toBe("123"); // Fake random ID mitigating enum
+      await expect(promise).rejects.toThrow(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 409, message: "Email is already registered" });
       expect(userRepository.create).not.toHaveBeenCalled();
     });
 
