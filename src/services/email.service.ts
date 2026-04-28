@@ -116,6 +116,46 @@ export class EmailService {
     </div>
   `;
   }
+
+  async sendNewLoginAlertEmail(to: string, ipAddress: string, time: string) {
+    const settingsUrl = `${config.FRONTEND_URL}/documents#settings/security`;
+
+    await transporter.sendMail({
+      from: config.SMTP_FROM,
+      to,
+      subject: "Security Alert: New login detected",
+      text: `We noticed a new login from IP Address ${ipAddress} at ${time}. If this was you, you can safely ignore this email. If you did not authorize this login, please click the link below to change your password and log out all devices: ${settingsUrl}`,
+      html: this.getNewLoginAlertTemplate(ipAddress, time, settingsUrl),
+    });
+  }
+
+  private getNewLoginAlertTemplate(ipAddress: string, time: string, url: string) {
+    return `
+    <div style="font-family: sans-serif; background-color: #f4f4f7; padding: 50px 20px;">
+      <div style="max-width: 500px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; padding: 40px; box-shadow: 0 4px 10px rgba(0,0,0,0.05); border-top: 4px solid #f0ad4e;">
+        <h1 style="color: #e0a800; font-size: 24px; margin-bottom: 20px;">New Login Detected</h1>
+        <p style="color: #555; font-size: 16px; line-height: 1.5; margin-bottom: 20px;">
+          We noticed a successful login to your account from an unrecognized IP address.
+        </p>
+        <ul style="background-color: #fdfdfd; border: 1px solid #eee; padding: 15px 15px 15px 35px; margin-bottom: 25px; color: #333;">
+          <li><strong>IP Address:</strong> ${ipAddress}</li>
+          <li><strong>Time:</strong> ${time}</li>
+        </ul>
+        <p style="color: #555; font-size: 16px; line-height: 1.5; margin-bottom: 25px;">
+          If this was you, you can safely ignore this email.
+        </p>
+        <p style="color: #555; font-size: 16px; line-height: 1.5; margin-bottom: 30px;">
+          <strong>If this wasn't you</strong>, please secure your account immediately by changing your password and logging out of all devices.
+        </p>
+        <div style="text-align: center;">
+          <a href="${url}" style="background-color: #dc3545; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 5px; font-weight: bold; display: inline-block;">
+            Secure My Account
+          </a>
+        </div>
+      </div>
+    </div>
+  `;
+  }
 }
 
 export const emailService = new EmailService();

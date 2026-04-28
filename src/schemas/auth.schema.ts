@@ -24,7 +24,14 @@ export const ResetPasswordSchema = z.object({
   password: z.string().min(8).max(128),
 });
 
+export const ChangePasswordSchema = z.object({
+  oldPassword: z.string().min(8),
+  newPassword: z.string().min(8).max(128),
+  logoutAll: z.boolean().default(true),
+});
+
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 export type LoginInput = z.infer<typeof LoginSchema>;
 export type ForgotPasswordInput = z.infer<typeof ForgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof ResetPasswordSchema>;
+export type ChangePasswordInput = z.infer<typeof ChangePasswordSchema>;

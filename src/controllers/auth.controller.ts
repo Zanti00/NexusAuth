@@ -246,6 +246,31 @@ export class AuthController {
   }
 
   /**
+   * Authenticated endpoint to change password.
+   */
+  public async changePassword(req: FastifyRequest, reply: FastifyReply) {
+    if (!req.user) {
+      throw AppError.unauthorized("Authentication required");
+    }
+
+    const { ChangePasswordSchema } = await import("../schemas/auth.schema.js");
+    const input = ChangePasswordSchema.parse(req.body);
+
+    await authService.changePassword(req.user.userId, input);
+
+    if (input.logoutAll) {
+      reply.clearCookie("access_token", COOKIE_OPTIONS);
+      reply.clearCookie("refresh_token", COOKIE_OPTIONS);
+    }
+
+    return reply.status(200).send({
+      success: true,
+      message: "Password successfully updated",
+      data: { loggedOut: input.logoutAll }
+    });
+  }
+
+  /**
    * Fetches the profile of the currently authenticated user.
    */
   public async me(req: FastifyRequest, reply: FastifyReply) {

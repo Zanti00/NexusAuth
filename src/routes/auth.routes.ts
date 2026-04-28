@@ -37,6 +37,9 @@ export async function authRoutes(app: FastifyInstance) {
     // Fetch the current authenticated user's profile
     protectedRoutes.get("/me", authController.me.bind(authController));
 
+    // Authenticated password change
+    protectedRoutes.post("/change-password", authController.changePassword.bind(authController));
+
     // Logout leverages Redis Access-Token blocklisting explicitly checking req.user bindings
     protectedRoutes.post("/logout", authController.logout.bind(authController));
   });

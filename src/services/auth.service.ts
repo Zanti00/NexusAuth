@@ -18,11 +18,13 @@ import crypto from "node:crypto";
 
 import { tokenUtils } from "../utils/token.js";
 import { EmailProducer } from "../queues/mail.queue.js";
+import { userKnownIpRepository } from "../repositories/user-known-ip.repository.js";
 import {
   RegisterInput,
   LoginInput,
   ForgotPasswordInput,
   ResetPasswordInput,
+  ChangePasswordInput,
 } from "../schemas/auth.schema.js";
 
 const EMAIL_CONFIG = {
@@ -173,6 +175,18 @@ export class AuthService {
 
     if (!user.is_verified) {
       throw AppError.forbidden("Invalid Credentials");
+    }
+
+    // 1.5. Check Known IP Address (Tier 1 Security Alert)
+    const isKnownIp = await userKnownIpRepository.hasIp(user.id, ipAddress);
+    if (!isKnownIp) {
+      // Record the new IP immediately
+      await userKnownIpRepository.addIp(user.id, ipAddress);
+      
+      // Send the security alert email via queue
+      const timeStr = new Date().toLocaleString("en-US", { timeZone: "UTC" }) + " UTC";
+      await EmailProducer.addNewLoginAlertEmail(user.email, ipAddress, timeStr);
+      // We don't block the login here (Tier 1 is alert-only)
     }
 
     const safeUser = UserRepository.toSafeUser(user);
@@ -346,6 +360,33 @@ export class AuthService {
       throw AppError.notFound("User not found");
     }
     return UserRepository.toSafeUser(user);
+  }
+
+  /**
+   * Authenticated route to change password and optionally revoke all sessions.
+   */
+  public async changePassword(userId: string, input: ChangePasswordInput): Promise<void> {
+    const user = await userRepository.findById(userId);
+    if (!user) {
+      throw AppError.notFound("User not found");
+    }
+
+    // 1. Verify old password
+    const matched = await CryptoUtils.comparePassword(input.oldPassword, user.password_hash || "");
+    if (!matched) {
+      throw AppError.forbidden("Incorrect current password");
+    }
+
+    // 2. Hash new password and update DB
+    console.log(`[DEBUG] Updating password for user: ${userId}`);
+    const newPasswordHash = await CryptoUtils.hashPassword(input.newPassword);
+    const updatedUser = await userRepository.updatePassword(userId, newPasswordHash);
+    console.log(`[DEBUG] Password updated successfully for user: ${updatedUser.id}`);
+
+    // 3. Log out all devices if requested
+    if (input.logoutAll) {
+      await refreshTokenRepository.revokeAllForUser(userId);
+    }
   }
 }
 

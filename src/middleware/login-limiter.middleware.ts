@@ -5,7 +5,7 @@ import { config } from "../config/index.js";
 
 // Constraints
 const IP_CONFIG = {
-  limit: 10,
+  limit: 100, // bring this back to 10 after testing
   windowMs: 15 * 60 * 1000, // 15 minutes
 };
 
@@ -21,9 +21,9 @@ export async function loginRateLimiter(
   const ip = req.ip;
 
   // 🛡️ SKIP IN DEVELOPMENT
-  // if (config.NODE_ENV === "development") {
-  //   return;
-  // }
+  if (config.NODE_ENV === "development") {
+    return;
+  }
 
   if (!ip) return;
 
