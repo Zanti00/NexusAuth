@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.local
+*.log
+pnpm-debug.log
+.agents
+scratch
+tests
+vitest.out
+test_results.txt
+vitest_error.log
+pnpm-workspace.yaml

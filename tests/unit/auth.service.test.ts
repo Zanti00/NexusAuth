@@ -10,6 +10,7 @@ import { RateLimiter } from "../../src/utils/rate-limiter.js";
 import { EmailProducer } from "../../src/queues/mail.queue.js";
 import { redis } from "../../src/db/redis.js";
 import { tokenService } from "../../src/services/token.service.js";
+import { userKnownIpRepository } from "../../src/repositories/user-known-ip.repository.js";
 
 vi.mock("../../src/repositories/user.repository.js");
 vi.mock("../../src/repositories/refresh-token.repository.js");
@@ -20,6 +21,7 @@ vi.mock("../../src/utils/rate-limiter.js");
 vi.mock("../../src/queues/mail.queue.js");
 vi.mock("../../src/db/redis.js");
 vi.mock("../../src/services/token.service.js");
+vi.mock("../../src/repositories/user-known-ip.repository.js");
 
 describe("AuthService", () => {
   beforeEach(() => {
@@ -34,7 +36,10 @@ describe("AuthService", () => {
     it("should throw 409 Conflict if email already exists", async () => {
       vi.mocked(userRepository.findByEmail).mockResolvedValueOnce({ id: "123", email: "test@test.com" } as any);
       
-      const promise = authService.register({ email: "test@test.com", password: "password", username: "testuser" });
+      const promise = authService.register(
+        { email: "test@test.com", password: "password", username: "testuser" },
+        "127.0.0.1",
+      );
       
       await expect(promise).rejects.toThrow(AppError);
       await expect(promise).rejects.toMatchObject({ statusCode: 409, message: "Email is already registered" });
@@ -50,10 +55,14 @@ describe("AuthService", () => {
       // @ts-ignore
       userRepository.constructor.toSafeUser = vi.fn().mockReturnValue(mockedUser);
 
-      const result = await authService.register({ email: "new@test.com", password: "password" });
+      const result = await authService.register(
+        { email: "new@test.com", password: "password", username: "newuser" },
+        "192.168.1.1",
+      );
       
       expect(CryptoUtils.hashPassword).toHaveBeenCalledWith("password");
       expect(userRepository.create).toHaveBeenCalled();
+      expect(userKnownIpRepository.addIp).toHaveBeenCalledWith("new-user-id", "192.168.1.1");
       expect(result.id).toBe("new-user-id");
     });
   });
@@ -96,7 +105,7 @@ describe("AuthService", () => {
       await expect(promise).rejects.toMatchObject({ statusCode: 403, message: "Invalid Credentials" });
     });
 
-    it("should throw 403 Forbidden 'Invalid Credentials' on unverified email status", async () => {
+    it("should throw 403 Forbidden 'Email is not verified yet' on unverified email status", async () => {
       const mockUser = { id: "u123", email: "y@test.com", password_hash: "hash", is_verified: false };
       vi.mocked(userRepository.findByEmail).mockResolvedValue(mockUser as any);
       vi.mocked(CryptoUtils.comparePassword).mockResolvedValueOnce(true);
@@ -104,7 +113,7 @@ describe("AuthService", () => {
       const promise = authService.login({ email: "y@test.com", password: "pwd" }, "127.0.0.1");
 
       await expect(promise).rejects.toThrow(AppError);
-      await expect(promise).rejects.toMatchObject({ statusCode: 403, message: "Invalid Credentials" });
+      await expect(promise).rejects.toMatchObject({ statusCode: 403, message: "Email is not verified yet" });
     });
 
     it("should return full AuthTokens on valid credential matched mappings and verified email", async () => {

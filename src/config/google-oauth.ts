@@ -15,7 +15,7 @@ export async function registerGoogleOAuth(app: FastifyInstance) {
         id: config.GOOGLE_CLIENT_ID,
         secret: config.GOOGLE_CLIENT_SECRET,
       },
-      auth: oauth2.GOOGLE_CONFIGURATION,
+      auth: (oauth2 as any).GOOGLE_CONFIGURATION,
     },
     // The redirect URL that the user is sent to after authorizing (Step 7 callback URI from env)
     callbackUri: config.GOOGLE_CALLBACK_URL,

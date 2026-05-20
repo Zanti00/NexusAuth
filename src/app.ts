@@ -23,23 +23,6 @@ export async function buildApp() {
   // Error handling
   app.setErrorHandler(errorHandler);
 
-  // Canonical Host Enforcement (Step 1 of plan)
-  // Ensures cookies are only set/read on 127.0.0.1 to avoid session fragmentation
-  app.addHook("onRequest", async (req, reply) => {
-    if (config.NODE_ENV === "test") return;
-    const host = req.headers.host || "";
-    if (host.includes("localhost")) {
-      const newHost = host.replace("localhost", "127.0.0.1");
-      const protocol = req.protocol || "http";
-      const newUrl = `${protocol}://${newHost}${req.url}`;
-      req.log.debug(
-        { originalHost: host, targetUrl: newUrl },
-        "Redirecting localhost to 127.0.0.1 for session consistency",
-      );
-      return reply.redirect(newUrl, 307);
-    }
-  });
-
   // Plugins
   app.register(helmet);
   app.register(cors, { origin: true, credentials: true });

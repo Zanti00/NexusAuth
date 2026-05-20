@@ -60,7 +60,10 @@ export class AuthService {
   /**
    * Registers a new user. Performs initial bcrypt hashing.
    */
-  public async register(input: RegisterInput): Promise<SafeUser> {
+  public async register(
+    input: RegisterInput,
+    ipAddress: string,
+  ): Promise<SafeUser> {
     const existingEmail = await userRepository.findByEmail(input.email);
     const existingUsername = await userRepository.findByUsername(
       input.username,
@@ -90,6 +93,9 @@ export class AuthService {
     );
 
     await EmailProducer.addVerificationEmail(newUser.email, token);
+    
+    // Record the registration IP as a known IP to prevent redundant alerts on first login
+    await userKnownIpRepository.addIp(newUser.id, ipAddress);
 
     return UserRepository.toSafeUser(newUser);
   }
@@ -174,7 +180,7 @@ export class AuthService {
     }
 
     if (!user.is_verified) {
-      throw AppError.forbidden("Invalid Credentials");
+      throw AppError.forbidden("Email is not verified yet");
     }
 
     // 1.5. Check Known IP Address (Tier 1 Security Alert)

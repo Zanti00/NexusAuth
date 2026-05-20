@@ -27,7 +27,7 @@ export class AuthController {
     const input = RegisterSchema.parse(req.body);
     
     try {
-      const user = await authService.register(input);
+      const user = await authService.register(input, req.ip);
 
       return reply.status(201).send({
         success: true,
