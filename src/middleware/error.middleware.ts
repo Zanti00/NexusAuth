@@ -1,6 +1,7 @@
 import { FastifyError, FastifyRequest, FastifyReply } from "fastify";
 import { ZodError } from "zod";
 import { AppError } from "../utils/errors.js";
+import { hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
 
 export function errorHandler(
   error: FastifyError | ZodError | Error,
@@ -14,6 +15,17 @@ export function errorHandler(
         code: "VALIDATION_ERROR",
         message: "Invalid request payload",
         details: error.issues,
+      },
+    });
+  }
+
+  if (hasZodFastifySchemaValidationErrors(error)) {
+    return reply.status(400).send({
+      success: false,
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Invalid request payload",
+        details: error.validation,
       },
     });
   }

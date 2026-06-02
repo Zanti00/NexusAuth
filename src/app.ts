@@ -8,7 +8,9 @@ import { authRoutes } from "./routes/auth.routes.js";
 import { mfaRoutes } from "./routes/mfa.routes.js";
 import { rbacRoutes } from "./routes/rbac.routes.js";
 import { errorHandler } from "./middleware/error.middleware.js";
-
+import swagger from "@fastify/swagger";
+import swaggerUi from "@fastify/swagger-ui";
+import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 export async function buildApp() {
   const app = Fastify({
     logger: {
@@ -22,6 +24,35 @@ export async function buildApp() {
 
   // Error handling
   app.setErrorHandler(errorHandler);
+
+  // Zod Type Provider Setup
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  // Swagger Documentation
+  app.register(swagger, {
+    openapi: {
+      info: {
+        title: "NexusAuth API",
+        description: "API documentation for NexusAuth Authentication Service",
+        version: "1.0.0",
+      },
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: "http",
+            scheme: "bearer",
+            bearerFormat: "JWT",
+          },
+        },
+      },
+    },
+    transform: jsonSchemaTransform,
+  });
+
+  app.register(swaggerUi, {
+    routePrefix: "/docs",
+  });
 
   // Plugins
   app.register(helmet);

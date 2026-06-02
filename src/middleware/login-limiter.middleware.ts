@@ -5,7 +5,7 @@ import { config } from "../config/index.js";
 
 // Constraints
 const IP_CONFIG = {
-  limit: 100, // bring this back to 10 after testing
+  limit: 3, // bring this back to 10 after testing
   windowMs: 15 * 60 * 1000, // 15 minutes
 };
 
